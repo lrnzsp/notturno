@@ -65,6 +65,13 @@ static int32_t nt_pow2(int32_t x)
     return (int32_t)NT_P2[i] << n;
 }
 
+/* the phase after ms at hz100 / 100 Hz, in 1/256 turn (wraps after 65536 turns; no 64-bit division on the chip) */
+static int32_t nt_turns(uint32_t ms, int32_t hz100)
+{
+    uint32_t r = (uint32_t)hz100 * 65536u / 100u, q = (ms / 1000u) * r + (ms % 1000u) * r / 1000u;
+    return (int32_t)(q >> 8);
+}
+
 static uint32_t nt_rnd(uint32_t s)         /* 0..255 from a seed */
 {
     s *= 0x9E3779B1u; s ^= s >> 15; s *= 0x85EBCA77u; s ^= s >> 13;
@@ -564,7 +571,7 @@ static int32_t nt_lfo_at(const int32_t *v, int32_t tau, int32_t off, int32_t *fa
     int32_t fz = nt_pow2(v[1] * 2213 / 127) * 5 / 256, tn = nt_mod(tau, 2000), a, ph;
     if (fz > 300) fz = 300;
     a = nt_clamp((tn - v[2] * 1200 / 127) * 256 / 600, 0, 256);
-    ph = (int32_t)((int64_t)(v[3] == 0 ? tn : tau) * fz * 256 / 100000) + off;
+    ph = nt_turns((uint32_t)(v[3] == 0 ? tn : tau), fz) + off;
     if (fade) *fade = a;
     return nt_lfo(v[0], ph) * a / 256;
 }
@@ -663,7 +670,7 @@ static void sc_chorus(const int32_t *v, uint32_t t)
     cv_line(50, 175, 190, 175, nt_a(NT_VIOL, 90)); cv_line(46, 180, 194, 180, nt_a(NT_VIOL, 90)); cv_line(40, 186, 200, 186, nt_a(NT_VIOL, 90));
     for (i = 0; i < nl; i++) {
         const int16_t *L = ens ? E3[i] : C2[i];
-        int32_t lx = L[0], deg = L[1] + amp * nt_sin((int32_t)((int64_t)t * f100 * 256 / 100000) + L[2] * 256 / 360) / 4096;
+        int32_t lx = L[0], deg = L[1] + amp * nt_sin(nt_turns(t, f100) + L[2] * 256 / 360) / 4096;
         int32_t au = deg * 256 / 360, tx = lx + 93 * nt_sin(au) / (nt_cos(au) ? nt_cos(au) : 1);
         uint16_t c = COL[i];
         nt_quad(lx - 3, 165, tx - 20, 78, tx + 20, 78, lx + 3, 165, c, 5 + 36 * mix / 256, nt_a(c, 51 + 179 * mix / 256));
