@@ -419,8 +419,13 @@ static void voice_release(uint32_t part, uint32_t note, uint32_t from_arp)
 {
     const uint8_t *pv = pt[part].p->v;
     uint32_t v, mode = pv[P_MODE];
-    if (mode == M_PARA) { para_off(part, note); return; }   /* (ITALO) the key's pair lets go; the card follows the pairs */
-    if (mode == M_DRUM) return;                 /* (ITALO) a hit runs its course */
+    if (mode == M_PARA || mode == M_DRUM) {    /* (ITALO) PARA: the key's pair lets go, the card follows the pairs; DRUM: a hit runs
+                                                 * its course. A voice struck before the change (a POLY chord held into it) ends */
+        if (mode == M_PARA) para_off(part, note);
+        for (v = 0; v < NV; v++)
+            if (vc[v].gate && vc[v].note == note && vc[v].part == part && !vc[v].drum) vc[v].gate = 0;
+        return;
+    }
     if ((mode == M_MONO || mode == M_UNISON) && !from_arp && nheld[part] && pv[P_ARP_MODE] == A_OFF) {
         uint32_t n = grp_n[part], i;
         voice_t *v0 = &vc[grp_v[part][0]];

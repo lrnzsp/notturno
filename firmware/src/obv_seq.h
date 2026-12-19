@@ -119,10 +119,19 @@ static void pat_italo(pattern_t *p)
     }
     p->trk[0].len = p->trk[1].len = p->trk[2].len = p->trk[3].len = 64;
 }
+/* (ITALO) the demo's slot: the first in the simulator (it plays at PLAY); on the FM-1 the last, so the first stays
+ * empty as it always was (the tests and a new owner's first take expect it) */
+#ifndef DEMO_SLOT
+#ifdef OBV_WASM
+#define DEMO_SLOT 0u
+#else
+#define DEMO_SLOT (NPAT - 1u)
+#endif
+#endif
 static void pat_factory(uint32_t n, pattern_t *p)   /* a pattern never saved: empty, four bars of sixteenths */
 {
     pat_init(p);
-    if (n == 0u) pat_italo(p);                  /* (ITALO) the first: the demo */
+    if (n == DEMO_SLOT) pat_italo(p);
 }
 
 /* ---- the player (ISR, per CTL block) */

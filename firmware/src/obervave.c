@@ -902,6 +902,7 @@ static void randomize(void)
 
 /* ---- the screen (obv_ui.h draws; this decides what and when) */
 #include "obv_ui.h"
+#include "obv_nt.h"                            /* (ITALO) NOTTURNO: the pages with a drawing */
 
 static void fmt_u(char *s, uint32_t v)          /* decimal, no leading zeros */
 {
@@ -1065,6 +1066,74 @@ static void layer_knob(knob_view_t *k, uint32_t i)
     }
 }
 
+/* (ITALO) NOTTURNO: which pages have a drawing (obv_nt.h); the rest, and every layer, keep the panel */
+static int32_t nt_scene_of(uint32_t pg)
+{
+    if (layer || seq_shown() || rec || SMK_PAD_HELD) return -1;
+    switch (pg) {
+    case PG_PERFORM: return NT_PERFORM;
+    case PG_OSC1: return NT_OSC;
+    case PG_OSC2: return NT_OSC2;
+    case PG_FILTER: return NT_FILTER;
+    case PG_FENV: return NT_FENV;
+    case PG_AENV: return NT_AENV;
+    case PG_BENDER: return NT_BENDER;
+    case PG_LFO: return NT_LFO;
+    case PG_ARP: return NT_ARP;
+    case PG_CHORUS: return NT_CHORUS;
+    case PG_DELAY: return NT_DELAY;
+    case PG_OSCMOD: case PG_FILTER2: case PG_LFODEST: case PG_LFO2: case PG_VOICE: case PG_OUTPUT: case PG_REVERB: return NT_GRID;
+    default: return -1;
+    }
+}
+static int nt_on(void) { return nt_scene_of(page) >= 0; }
+
+static void draw_scene(void)                    /* the drawing, from the page's four values now */
+{
+    int32_t v[4], i, sc = nt_scene_of(page);
+    const page_t *pg = &PAGE[page];
+    for (i = 0; i < 4; i++) { int32_t p = pg->p[i]; v[i] = p >= 0 ? (int32_t)ed_patch((uint32_t)p)->v[p] : 0; }
+    if (sc >= 0) nt_scene((uint32_t)sc, v, fm1_ms);
+}
+
+/* the title line (the page; the track, program and name, or the page's note) and the four corners */
+static void draw_nt_frame(const char *title, const knob_view_t *k, const char *note)
+{
+    nt_knob_t n[4];
+    char right[40];
+    uint32_t i, prog = ed_prog() + 1u, room, tw = (uint32_t)text_w(&FONT_S, title);
+    const uint8_t *nm = ed_patch(0)->v + NPARAM;
+    for (i = 0; i < 4u; i++) { n[i].label = k[i].label; n[i].value = k[i].value; n[i].v = k[i].v; n[i].max = k[i].max; n[i].bip = k[i].bip; n[i].present = k[i].present; }
+    right[0] = 0;
+    if (note) scat(right, note);
+    else {
+        char tl[3] = {TRK_L[seq_trk % NTRK], ' ', 0}, d[4] = {(char)('0' + prog / 10u % 10u), (char)('0' + prog % 10u), ' ', 0};
+        uint32_t j, e;
+        scat(right, tl); scat(right, d);
+        e = slen(right);
+        for (j = 0; j < PATCH_NAME && nm[j]; j++) right[e + j] = (char)nm[j];
+        right[e + j] = 0;
+        while (slen(right) && right[slen(right) - 1u] == ' ') right[slen(right) - 1u] = 0;
+        if (ed_edited()) scat(right, "*");
+    }
+    room = 228u - tw - 10u - (ui_bat >= 0 ? 24u : 0u);
+    room /= 8u;
+    if (slen(right) > room) right[room] = 0;
+    nt_top(title, right, ui_bat, n);
+    nt_bottom(n);
+}
+
+static void nt_splash(void)                     /* ~2.4 s from power-on, 25 frames a second, polls meanwhile */
+{
+    uint32_t t0 = fm1_ms, f = 0;
+    while (fm1_ms - t0 < 2400u) {
+        nt_boot_frame(fm1_ms - t0);
+        f++;
+        while (fm1_ms - t0 < 40u * f) platform_poll();
+    }
+    lcd_fill(0, 0, 240, 240, NT_BG);
+}
+
 static void draw_page(void)
 {
     knob_view_t k[4];
@@ -1166,7 +1235,11 @@ static void draw_page(void)
             scat(cpu, set.sync_int % NSYNC == 1u ? " INT" : ctl_ext_quarter ? " CLK" : SYNC_TAG[set.sync_int % NSYNC]);
             static char sct[24];                /* (3.6) the SCALE page: the key and the scale */
             scale_title(sct);
-            ui_page(t, k, seq_shown() && work_dirty() ? "NOT SAVED" : seq_shown() && pat_edited ? "EDITED" : page == PG_GLOBAL && !layer ? cpu : page == PG_OUTPUT && !layer ? LK_NAME[set.link % 3u] : page == PG_SCALE && !layer ? sct : page == PG_SETUP && !layer ? setup_title() : 0);
+            {
+                const char *note = seq_shown() && work_dirty() ? "NOT SAVED" : seq_shown() && pat_edited ? "EDITED" : page == PG_GLOBAL && !layer ? cpu : page == PG_OUTPUT && !layer ? LK_NAME[set.link % 3u] : page == PG_SCALE && !layer ? sct : page == PG_SETUP && !layer ? setup_title() : 0;
+                if (nt_on()) draw_nt_frame(t, k, note);
+                else ui_page(t, k, note);
+            }
         }
     }
 }
@@ -2440,7 +2513,7 @@ static void app_main(void)
     slot_sel = set.pat;
     ctl_panic = 0;
 
-    ui_splash();
+    nt_splash();                                /* (ITALO) the night drive instead of the panel's logo */
     scope_state = 1;
 
     for (;;) {
@@ -2832,6 +2905,22 @@ static void app_main(void)
         {
         /* the screen: only what changed */
         idle_ok = 1;
+        {   /* (ITALO) NOTTURNO pages and the panel's: on a change of look the screen is cleared and drawn anew */
+            static int nt_prev = -1;
+            int nn = nt_on();
+            if (nn != nt_prev) {
+                nt_prev = nn;
+                lcd_fill(0, 0, 240, 240, nn ? NT_BG : C_PANEL);
+                dirty_hdr = dirty_page = dirty_steps = dirty_tags = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
+            }
+        }
+        if (nt_on()) {                          /* the title and the corners when they change, the drawing ~20 times a second */
+            static uint32_t t_scene;
+            if (bat_poll()) dirty_page = 1;
+            if (dirty_hdr || dirty_tags) { dirty_hdr = dirty_tags = 0; dirty_page = 1; }
+            if (dirty_page && fm1_ms - t_page >= 30u) { dirty_page = 0; t_page = fm1_ms; draw_page(); }
+            if (fm1_ms - t_scene >= 50u) { t_scene = fm1_ms; draw_scene(); }
+        } else
         if (is_seq_page(page)) {                /* the full-screen sequencer: its own strips */
             static uint32_t top_key, t_seq, info_key;
             static char info_prev[40];

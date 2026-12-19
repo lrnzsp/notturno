@@ -1,13 +1,13 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 /* OberVave simulator: thefirmwarehub.com's warm dark, OberVave's red and blue (assets/logo) */
 :root {
-  --bg: #151213;
-  --panel: #221e1f;
+  --bg: #07060c;
+  --panel: #14111f;
   --panel2: #1b1819;
-  --line: #3a3435;
-  --fg: #efe8e1;
-  --dim: #a89f98;
-  --cyan: #42f5f5;
+  --line: #2c2644;
+  --fg: #edebf5;
+  --dim: #8e89a8;
+  --cyan: #ff5fb8;
   --red: #ff2c20;
   --blue: #3c82eb;
   --blue-hi: #78beff;
@@ -179,3 +179,14 @@ footer { max-width: 1100px; margin: 0 auto; padding: 12px 16px 32px; color: var(
   .key .kl { display: none; }
   .info { grid-template-columns: 1fr; }
 }
+
+/* (ITALO) NOTTURNO: the name in neon, the four knobs in the screen's colours */
+.wordmark { margin: 6px 0 0; font: 400 clamp(44px, 9vw, 78px)/1 "Courier New", ui-monospace, monospace; letter-spacing: .08em;
+  color: #ffc6e6; text-shadow: 0 0 4px #ff4fb0, 0 0 14px #ff4fb0, 0 0 34px rgba(255, 79, 176, .6); }
+.sub { margin: 6px 0 0; font: 600 13px/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .35em; color: #b9a6ff; }
+.knob[data-id="k1"] .cap::after { background: #ff5fb8; }
+.knob[data-id="k2"] .cap::after { background: #3fe3d0; }
+.knob[data-id="k3"] .cap::after { background: #a58bff; }
+.knob[data-id="k4"] .cap::after { background: #ffd23f; }
+.knob[data-id="k1"] .lab { color: #ff5fb8; } .knob[data-id="k2"] .lab { color: #3fe3d0; }
+.knob[data-id="k3"] .lab { color: #a58bff; } .knob[data-id="k4"] .lab { color: #ffd23f; }

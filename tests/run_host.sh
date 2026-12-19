@@ -2,12 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-only
 # Run firmware/src/obervave.c on this computer (tests/host.c): build/host/obervave.wav and the screens as PNG.
 #   BOARD=smk37 tests/run_host.sh [script]: the SMK-37 build (pads, faders, wheels, outer keys; build/host/obervave-smk37*)
+#   OBV_CFLAGS=...: extra defines (tests/italo_check.py: -DDEMO_SLOT=0u, the demo in the first pattern)
 set -e
 cd "$(dirname "$0")/.."
 mkdir -p build/host
 N=obervave; D=
 if [ "${BOARD:-fm1}" = smk37 ]; then N=obervave-smk37; D=-DBOARD_SMK37=1; fi
-cc -O2 -Wall -Wno-unused-function -DOBV_HOST $D -DAPP_VER="\"${APP_VER:-dev}\"" -Ifirmware/src -Ifirmware/gen -o build/host/$N firmware/src/obervave.c
+cc -O2 -Wall -Wno-unused-function -DOBV_HOST $D ${OBV_CFLAGS:-} -DAPP_VER="\"${APP_VER:-dev}\"" -Ifirmware/src -Ifirmware/gen -o build/host/$N firmware/src/obervave.c
 build/host/$N build/host/$N ${1:+"$1"}
 "${PYTHON:-python3}" - <<'PY'
 from pathlib import Path

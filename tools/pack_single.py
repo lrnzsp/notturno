@@ -4,7 +4,7 @@
 # The worklet goes in as a data: URL (a blob: one is refused on file://).   python3 tools/pack_single.py [OUT.html]
 import base64, json, sys, pathlib
 d = pathlib.Path(__file__).resolve().parent.parent / "docs" / "sim"
-out = sys.argv[1] if len(sys.argv) > 1 else "ITALO-simulatore.html"
+out = sys.argv[1] if len(sys.argv) > 1 else "NOTTURNO-simulatore.html"
 html, css, js, wk = ((d / f).read_text() for f in ("index.html", "sim.css", "sim.js", "worklet.js"))
 logo = "data:image/png;base64," + base64.b64encode((d / "logo.png").read_bytes()).decode()
 wasm = base64.b64encode((d / "obervave.wasm").read_bytes()).decode()

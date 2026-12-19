@@ -3,7 +3,7 @@
 # (ITALO) the fork's checks through the host build (tests/run_host.sh): the demo pattern, the DRUM kit, PARA, TRAVEL,
 # a program change under held PARA keys (no note left hanging). Each renders a script to WAV and measures it.
 #   python3 tests/italo_check.py            (needs numpy, scipy, pillow)
-import subprocess, sys, wave, pathlib, tempfile
+import os, subprocess, sys, wave, pathlib, tempfile
 import numpy as np
 from scipy.signal import butter, sosfilt, find_peaks
 
@@ -19,7 +19,8 @@ def check(ok, what):
 def render(script):
     with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False) as f:
         f.write(script.strip() + "\n")
-    subprocess.run(["sh", str(ROOT / "tests/run_host.sh"), f.name], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run(["sh", str(ROOT / "tests/run_host.sh"), f.name], cwd=ROOT, check=True, stdout=subprocess.DEVNULL,
+                       env=dict(os.environ, OBV_CFLAGS="-DDEMO_SLOT=0u"))   # (the demo in the first pattern, as in the simulator)
     w = wave.open(str(ROOT / "build/host/obervave.wav"))
     a = np.frombuffer(w.readframes(w.getnframes()), dtype=np.int16).reshape(-1, 2).astype(np.float64) / 32768
     return a
