@@ -2399,7 +2399,7 @@ static void app_main(void)
         set.mix_cho[0] = 40; set.mix_rev[0] = 90;
         set.mix_rev[1] = 18;
         set.mix_cho[2] = 127; set.mix_dly[2] = 20; set.mix_rev[2] = 110;
-        set.mix_lvl[0] = 84; set.mix_lvl[2] = 82; set.mix_lvl[3] = 88;
+        set.mix_lvl[0] = 104; set.mix_lvl[1] = 88; set.mix_lvl[2] = 104; set.mix_lvl[3] = 86;
         set.mix_pan[0] = -12; set.mix_pan[2] = 10;
         set.fx_ok = 0;                          /* (fx_sync below takes them from track A's program) */
         set.tprog[0] = set.prog;

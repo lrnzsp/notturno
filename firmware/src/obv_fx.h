@@ -365,20 +365,18 @@ static void fx_process(int32_t *out, const int32_t *cs, const int32_t *ds, const
         int32_t l = out[2u * i], r = out[2u * i + 1u];
         if (cm && ens_on) {                     /* (ITALO) ENSEMBLE, as the string machines' bucket brigades: three taps a third
                                                  * of a turn apart, each swung by the slow LFO (RATE, DEPTH) and a fast ~5.6 Hz
-                                                 * shimmer at a fifth of the depth; the right side's three sit half a turn on */
-            int32_t k = cho_depth_k, kf = cho_depth_k / 5, wl, wr;
+                                                 * shimmer at a fifth of the depth; left the first two, right the last two (the
+                                                 * middle one in both, half): three reads where two sides of three were six */
+            int32_t k = cho_depth_k, kf = cho_depth_k / 5, w0, w1, w2;
             uint32_t a = cho_ph, f = ens_ph;
             cho_ph += cho_inc;
             ens_ph += 545440u;
             line_write(&cho, cs[i]);
-            wl = line_read_q16_h(&cho, (529 << 16) + tri_q(a) * k + tri_q(f) * kf)
-               + line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0x55555555u) * k + tri_q(f + 0x55555555u) * kf)
-               + line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0xAAAAAAAAu) * k + tri_q(f + 0xAAAAAAAAu) * kf);
-            wr = line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0x80000000u) * k + tri_q(f + 0x2AAAAAAAu) * kf)
-               + line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0xD5555555u) * k + tri_q(f + 0x80000000u) * kf)
-               + line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0x2AAAAAAAu) * k + tri_q(f + 0xD5555555u) * kf);
-            l += ((wl * 85 >> 8) * cm) >> 8;   /* (the three summed: a third each) */
-            r += ((wr * 85 >> 8) * cm) >> 8;
+            w0 = line_read_q16_h(&cho, (529 << 16) + tri_q(a) * k + tri_q(f) * kf);
+            w1 = line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0x55555555u) * k + tri_q(f + 0x55555555u) * kf);
+            w2 = line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0xAAAAAAAAu) * k + tri_q(f + 0xAAAAAAAAu) * kf);
+            l += (((w0 + (w1 >> 1)) * 85 >> 7) * cm) >> 8;   /* (1 + 1/2 of three: x2/3, as the three a third each did) */
+            r += (((w2 + (w1 >> 1)) * 85 >> 7) * cm) >> 8;
         } else if (cm) {                        /* two taps a quarter turn apart on one line, around 12 ms */
             int32_t bl = (529 << 16) + tri_q(cho_ph) * cho_depth_k, br = (529 << 16) + tri_q(cho_ph + 0x40000000u) * cho_depth_k;
             cho_ph += cho_inc;

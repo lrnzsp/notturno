@@ -44,7 +44,7 @@ typedef struct {
     uint8_t note, vel, gate;                    /* gate: the key (or the arp) holds it */
     uint8_t part;                               /* the track whose sound it is, 0..3 */
     uint8_t grp;                                /* a card of its sound's MONO / UNISON group */
-    uint8_t drum;                               /* (ITALO) it was a DRUM hit last: its union holds the kit's numbers */
+    uint8_t drum;                               /* (ITALO) 1: a DRUM hit (its union holds the kit's numbers); 2: a PARA card */
 } voice_t;
 
 /* four sounds, one per track (A's also sets the effects). The main loop writes, the ISR reads. */
@@ -195,10 +195,11 @@ static inline int32_t dk_coef(uint32_t ms)      /* a decay of ms per block (Q16)
     if (n < 32u) n = 32u;
     return 65536 - (int32_t)((65536u * CTL) / n);
 }
-static inline int32_t dk_sin(uint32_t ph)       /* Q15: a parabola a half, close enough for a drum's body */
+static inline int32_t dk_sin(uint32_t ph)       /* Q15: a parabola a half, refined (y + 0.225 (y|y| - y)): within 0.1 % of
+                                                 * a sine, so the kick's body is clean, not buzzy */
 {
-    int32_t x = (int32_t)ph >> 16, ax = x < 0 ? -x : x;
-    return (x * (32768 - ax)) >> 13;
+    int32_t x = (int32_t)ph >> 16, ax = x < 0 ? -x : x, y = (x * (32768 - ax)) >> 13, ay = y < 0 ? -y : y;
+    return y + (((((y * ay) >> 15) - y) * 7373) >> 15);
 }
 _Static_assert(sizeof(((voice_t *)0)->dr) <= sizeof(lad_state_t) + sizeof(lad_coef_t), "the hit outgrew the ladder's room");
 
@@ -337,7 +338,7 @@ static void voice_trigger(uint32_t part, uint32_t note, uint32_t vel)
         uint32_t inst = MAP[note % 12u], v;
         for (v = 0; v < NV; v++) {
             voice_t *w = &vc[v];
-            if (w->part != part || !w->drum || w->ae.stage == E_IDLE) continue;
+            if (w->part != part || w->drum != 1u || w->ae.stage == E_IDLE) continue;
             if (w->dr.inst == inst || (w->dr.inst == DK_HATO && (inst == DK_HATC || inst == DK_HATP))) w->dr.choke = 1;
         }
         v = voice_alloc(part);
@@ -348,7 +349,7 @@ static void voice_trigger(uint32_t part, uint32_t note, uint32_t vel)
     } else if (mode == M_PARA) {                /* (ITALO) one card for the sound; each key adds its oscillators to it */
         voice_t *w = grp_n[part] == 1u ? &vc[grp_v[part][0]] : 0;
         para_on(part, note);
-        if (w && w->part == part && w->grp && !w->drum && w->ae.stage != E_IDLE) {
+        if (w && w->part == part && w->grp && w->drum == 2u && w->ae.stage != E_IDLE) {
             legato = w->gate;                   /* (still sounding: the filter envelope goes on, as the one gate of the keys) */
             w->note = (uint8_t)note;
             w->vel = (uint8_t)vel;
@@ -362,6 +363,7 @@ static void voice_trigger(uint32_t part, uint32_t note, uint32_t vel)
             w = &vc[grp_v[part][0]];
             voice_start(w, part, note, vel, 0, 0);
             w->pitch16 = w->target16;
+            w->drum = 2;
         }
         w->grp = 1;
     } else if (mode == M_DUAL) {
@@ -890,7 +892,9 @@ static void voice_block(voice_t *v, uint32_t card)
     const uint8_t *pv = g->p->v;
     int32_t lfo, p8, p1, p2, cut, fenv, tmp, velg, trem, vint = g->vint, vt = (vint * VINT_ENV[card % NCARD]) >> 7, lfo_to, a;
     uint32_t ph, glide_k = g->glide_k, paraon = 0;
-    if (v->drum) { drum_block(v, card); return; }   /* (ITALO) a hit: its own block */
+    if (v->drum == 1u) { drum_block(v, card); return; }   /* (ITALO) a hit: its own block */
+    if (v->drum == 2u && g->mode != M_PARA) { v->drum = 0; v->gate = 0; para_clear(v->part); }   /* (ITALO) a PARA card whose sound changed: no
+                                                 * key holds it any more (its keys were the pairs') */
     /* glide */
     if (v->pitch16 != v->target16) {
         if (!glide_k) v->pitch16 = v->target16;
@@ -901,13 +905,13 @@ static void voice_block(voice_t *v, uint32_t card)
         }
     }
     /* (ITALO) REPEAT: held, the envelopes start again at its rate */
-    if (pv[P_REPEAT] && v->gate && g->mode != M_PARA) {
+    if (pv[P_REPEAT] && v->gate && v->drum != 2u) {
         uint32_t old = v->rep_ph;
         v->rep_ph += LFO_INC[REP_IDX(pv[P_REPEAT])];
         if (v->rep_ph < old) { v->ae.stage = E_ATT; v->fe.stage = E_ATT; }
     }
     /* envelopes */
-    if (g->mode == M_PARA) {                    /* (ITALO) each key its keying envelope (ATTACK, RELEASE); the card's amp
+    if (v->drum == 2u) {                        /* (ITALO) each key its keying envelope (ATTACK, RELEASE); the card's amp
                                                  * just opens while any sounds; the filter envelope follows the keys' one gate */
         para_t *s = para[v->part];
         uint32_t i, any = 0;
@@ -957,7 +961,7 @@ static void voice_block(voice_t *v, uint32_t card)
     v->pw2 = pw_mod(g->pw2_base, pv[P_LFO_PWM_TO] != TO_O1 ? tmp : 0);
     if (g->cw1) v->pw1 = pw_mod(v->pw1, lfo_shape(g, (g->cw1 == 1u ? g->cw_ph1 : g->cw_ph2) + (card << 29), L_TRI) * (g->cw1 == 1u ? 110 : 70));
     if (g->cw2) v->pw2 = pw_mod(v->pw2, lfo_shape(g, (g->cw2 == 1u ? g->cw_ph1 : g->cw_ph2) + (card << 29) + 0x60000000u, L_TRI) * (g->cw2 == 1u ? 110 : 70));
-    if (g->mode == M_PARA) {                    /* (ITALO) each key's pair: the card's pitch offsets on its note */
+    if (v->drum == 2u) {                        /* (ITALO) each key's pair: the card's pitch offsets on its note */
         para_t *s = para[v->part];
         int32_t o1 = p1 - (v->pitch16 >> 8), o2 = p2 - (v->pitch16 >> 8);
         uint32_t i;
@@ -988,11 +992,57 @@ static void voice_block(voice_t *v, uint32_t card)
     ui_vnote[card] = v->note;
 }
 
+/* the filter of one sample (the input stage's output in, the filter's out) */
+static inline __attribute__((always_inline)) int32_t voice_filter(voice_t *v, uint32_t ft, int32_t mix, int32_t morph_q)
+{
+    int32_t lp, bp, hp;
+    if (ft == F_LP24) return lad_step(&v->lc, &v->lad, mix);
+    svf_step(&v->c1, &v->f1, mix, &lp, &bp, &hp);
+    switch (ft) {
+    case F_HP12: return hp;
+    case F_BP12: return bp;
+    case F_NOTCH: return hp + lp;
+    case F_SEM: return lp + (((hp - lp) * morph_q) >> 7);   /* the SEM's LP .. notch .. HP pot */
+    case F_TRAVEL: return svf_hp(&v->c2, &v->f2, lp);   /* (ITALO) low-pass, then high-pass */
+    default: return lp;
+    }
+}
+
+/* (ITALO) a PARA card: every key's pair at its keying's level, one sum, then the card's one input stage, filter, amp.
+ * Its own loop, so the usual voice's stays as lean as it was */
+static void para_render(voice_t *v, int32_t *out)
+{
+    const part_t *g = &pt[v->part];
+    para_t *ps = para[v->part], *act[NPARA];
+    uint32_t i, k, na = 0, pw1 = v->pw1, pw2 = v->pw2, ww1 = g->w1, ww2 = g->w2, ft = g->ftype;
+    int32_t amp0 = v->amp0, da = v->amp1 - v->amp0, gl = v->gl, gr = v->gr, l1 = g->lvl1, l2 = g->lvl2, ln = g->lvln;
+    int32_t drv = g->drive_q12, morph_q = g->morph_q;
+    int32_t hw1 = (ww1 & OSC_SAW ? -65536 : 0) + (ww1 & OSC_PLS ? -65536 : 0);
+    int32_t hw2 = (ww2 & OSC_SAW ? -65536 : 0) + (ww2 & OSC_PLS ? -65536 : 0);
+    for (k = 0; k < NPARA; k++) if (ps[k].lv0 || ps[k].lv1) act[na++] = &ps[k];   /* (only the sounding pairs) */
+    for (i = 0; i < CTL; i++) {
+        int32_t mix = 0, y, amp;
+        for (k = 0; k < na; k++) {
+            para_t *q = act[k];
+            int32_t lv = q->lv0 + (((q->lv1 - q->lv0) * (int32_t)i) >> 4), s1 = 0, s2 = 0;
+            if (l1) s1 = osc_step(&q->o1, q->inc1, q->inc1 >> 15, pw1, ww1, hw1, -1);
+            if (l2) s2 = osc_step(&q->o2, q->inc2, q->inc2 >> 15, pw2, ww2, hw2, -1);
+            mix += (int32_t)(((int64_t)(s1 * l1 + s2 * l2) * lv) >> 16);   /* (each at half: a chord stays in range) */
+        }
+        if (ln) mix += ((int32_t)(xorshift(&v->noise) >> 16) - 32768) * ln;
+        mix >>= 7;
+        mix = sat_in(((mix >> 3) * drv) >> 9);
+        y = sat_knee(voice_filter(v, ft, mix, morph_q));
+        amp = amp0 + ((da * (int32_t)i) >> 4);
+        y = (y * amp) >> 16;
+        out[2u * i] += (y * gl) >> 12;
+        out[2u * i + 1u] += (y * gr) >> 12;
+    }
+}
+
 /* ---- the samples of one voice: oscillators -> mix -> input stage (drive) -> filter -> amp -> pan */
 static void voice_render(voice_t *v, int32_t *out)
 {
-    if (v->drum) { drum_render(v, out); return; }   /* (ITALO) */
-    {
     uint32_t i, inc1 = v->inc1, inc2 = v->inc2, pw1 = v->pw1, pw2 = v->pw2, d1 = inc1 >> 15, d2 = inc2 >> 15;
     int32_t amp0 = v->amp0, da = v->amp1 - v->amp0, gl = v->gl, gr = v->gr, o2n = v->o2.prev;
     const part_t *g = &pt[v->part];
@@ -1000,9 +1050,10 @@ static void voice_render(voice_t *v, int32_t *out)
     uint32_t ft = g->ftype, xq = g->xmod_q, sy = g->sync_on, ww1 = g->w1, ww2 = g->w2;
     int32_t hw1 = (ww1 & OSC_SAW ? -65536 : 0) + (ww1 & OSC_PLS ? -65536 : 0);
     int32_t hw2 = (ww2 & OSC_SAW ? -65536 : 0) + (ww2 & OSC_PLS ? -65536 : 0);
-    para_t *ps = g->mode == M_PARA ? para[v->part] : 0;   /* (ITALO) */
+    if (v->drum == 1u) { drum_render(v, out); return; }   /* (ITALO) a hit, a PARA card: their own loops */
+    if (v->drum == 2u) { para_render(v, out); return; }
     for (i = 0; i < CTL; i++) {
-        int32_t s1, s2, mix, lp, bp, hp, y, amp, rt = -1;
+        int32_t s1, s2, mix, y, amp, rt = -1;
         uint32_t ie = inc1;
         if (xq) {                               /* OSC2 -> OSC1 linear FM, the step never below inc/16 */
             int32_t m = (int32_t)(inc1 >> 8 > 0x200000u ? 0x200000u : inc1 >> 8) * (((o2n >> 8) * (int32_t)xq) >> 6);
@@ -1010,50 +1061,22 @@ static void voice_render(voice_t *v, int32_t *out)
             ie = m < (int32_t)(inc1 >> 4) ? inc1 >> 4 : (uint32_t)m;
             d1 = ie >> 15;
         }
-        if (ps) {                               /* (ITALO) PARA: every key's pair, each at its keying's level, one sum */
-            uint32_t k;
-            mix = 0;
-            for (k = 0; k < NPARA; k++) {
-                para_t *q = &ps[k];
-                int32_t lv;
-                if (!q->lv0 && !q->lv1) continue;
-                lv = q->lv0 + (((q->lv1 - q->lv0) * (int32_t)i) >> 4);
-                s1 = osc_step(&q->o1, q->inc1, q->inc1 >> 15, pw1, ww1, hw1, -1);
-                s2 = osc_step(&q->o2, q->inc2, q->inc2 >> 15, pw2, ww2, hw2, -1);
-                mix += (int32_t)(((int64_t)(s1 * l1 + s2 * l2) * lv) >> 16);   /* (each at half: a chord stays in range) */
-            }
-        } else {
         s1 = osc_step(&v->o1, ie, d1, pw1, ww1, hw1, -1);
         if (sy && v->o1.ph < ie && d1)
             rt = (int32_t)(v->o1.ph / d1);
         s2 = osc_step(&v->o2, inc2, d2, pw2, ww2, hw2, rt);
         o2n = v->o2.prev;
         mix = s1 * l1 + s2 * l2;
-        }
         if (ln) mix += ((int32_t)(xorshift(&v->noise) >> 16) - 32768) * ln;
         mix >>= 7;
         mix = sat_in(((mix >> 3) * drv) >> 9);  /* the input stage: DRIVE's gain, then a tanh (never a hard clip) */
-        if (ft == F_LP24)
-            y = lad_step(&v->lc, &v->lad, mix);
-        else {
-            svf_step(&v->c1, &v->f1, mix, &lp, &bp, &hp);
-            switch (ft) {
-            case F_HP12: y = hp; break;
-            case F_BP12: y = bp; break;
-            case F_NOTCH: y = hp + lp; break;
-            case F_SEM: y = lp + (((hp - lp) * morph_q) >> 7); break;   /* the SEM's LP .. notch .. HP pot */
-            case F_TRAVEL: y = svf_hp(&v->c2, &v->f2, lp); break;   /* (ITALO) low-pass, then high-pass */
-            default: y = lp; break;
-            }
-        }
-        y = sat_knee(y);
+        y = sat_knee(voice_filter(v, ft, mix, morph_q));
         amp = amp0 + ((da * (int32_t)i) >> 4);
         y = (y * amp) >> 16;
         out[2u * i] += (y * gl) >> 12;
         out[2u * i + 1u] += (y * gr) >> 12;
     }
     (void)o2n;
-    }
 }
 
 static int32_t bus[NPART][2u * HALF_FRAMES], snd_c[HALF_FRAMES], snd_d[HALF_FRAMES], snd_r[HALF_FRAMES], snd_v[HALF_FRAMES];
