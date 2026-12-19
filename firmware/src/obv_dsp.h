@@ -163,6 +163,17 @@ static inline __attribute__((always_inline)) int32_t svf_lp(const svf_coef_t *c,
     return v2;
 }
 
+/* (ITALO) the high-pass half of the TRAVEL filter: the same stage, its high-pass output */
+static inline __attribute__((always_inline)) int32_t svf_hp(const svf_coef_t *c, svf_state_t *s, int32_t in)
+{
+    int32_t v3 = in - s->ic2;
+    int32_t v1 = (int32_t)(((int64_t)c->a1 * s->ic1 + (int64_t)c->a2 * v3) >> 13);
+    int32_t v2 = s->ic2 + (int32_t)(((int64_t)c->a2 * s->ic1 + (int64_t)c->a3 * v3) >> 13);
+    s->ic1 = 2 * v1 - s->ic1;
+    s->ic2 = 2 * v2 - s->ic2;
+    return in - ((c->k * v1) >> 12) - v2;
+}
+
 /* ---- the 24 dB ladder: four trapezoidal one-poles with the resonance fed back around all four (as the CEM3320 of the
  * later eight-voices), a tanh in the loop so the resonance compresses and self-oscillation stays round, the input
  * raised with the resonance (1 + k/2) so the bass does not fall away. The feedback is solved for the linear loop

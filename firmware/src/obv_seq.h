@@ -83,10 +83,31 @@ static void pat_init(pattern_t *p)
         p->trk[t].pad[0] = p->trk[t].pad[1] = 0;
     }
 }
+/* (ITALO) pattern 1, never saved: a four-bar demo in A minor (Am F C G) for the four default sounds: A a sixteenth
+ * arpeggio climbing the chord, B the octave-jumping eighths of Italo disco, C the chords held through each bar (tied),
+ * D four on the floor */
+static void pat_italo(pattern_t *p)
+{
+    static const uint8_t ARP[4][4] = {{57, 60, 64, 69}, {53, 57, 60, 65}, {55, 60, 64, 67}, {55, 59, 62, 67}};
+    static const uint8_t BASS[4][2] = {{33, 45}, {29, 41}, {36, 48}, {31, 43}};
+    static const uint8_t PAD[4][4] = {{52, 57, 60, 64}, {53, 57, 60, 65}, {52, 55, 60, 64}, {50, 55, 59, 62}};
+    uint32_t b, i, k;
+    for (b = 0; b < 4u; b++)
+        for (i = 0; i < 16u; i++) {
+            step_t *a = &p->st[0][b * 16u + i], *s = &p->st[1][b * 16u + i], *c = &p->st[2][b * 16u + i];
+            a->note[0] = ARP[b][i & 3u]; a->gate = 70; a->vel = (i & 3u) ? 92 : 112;
+            if (!(i & 1u)) { s->note[0] = BASS[b][(i >> 1) & 1u]; s->gate = 64; s->vel = ((i >> 1) & 1u) ? 100 : 118; }
+            for (k = 0; k < SEQ_CHORD; k++) c->note[k] = PAD[b][k];
+            c->gate = i == 15u ? 112 : GATE_TIE; c->vel = 90;
+        }
+    for (i = 0; i < 16u; i += 4u) { step_t *d = &p->st[3][i]; d->note[0] = 36; d->vel = 118; d->gate = 50; }
+    p->trk[0].len = p->trk[1].len = p->trk[2].len = 64;
+    p->trk[3].len = 16;
+}
 static void pat_factory(uint32_t n, pattern_t *p)   /* a pattern never saved: empty, four bars of sixteenths */
 {
-    (void)n;
     pat_init(p);
+    if (n == 0u) pat_italo(p);                  /* (ITALO) the first: the demo */
 }
 
 /* ---- the player (ISR, per CTL block) */

@@ -69,6 +69,7 @@ static inline int32_t tri_q(uint32_t ph)        /* a triangle -2048..2047 (so Q8
 /* ---- the state */
 static line_t cho, dl, dr, rv_pre, rv_in[4], rv_ap1, rv_d1, rv_ap2, rv_d2, rv_ap3, rv_d3, rv_ap4, rv_d4;
 static uint32_t cho_ph, cho_inc, rv_ph1, rv_ph2;
+static uint32_t ens_on, ens_ph;                 /* (ITALO) ENSEMBLE: on, the fast vibrato's phase */
 static int32_t cho_depth_k, cho_mix, dly_mix, rev_mix, dly_fb, dly_tone_k, rev_decay, rev_damp_k;
 static int32_t dly_time, dly_cur;               /* Q16 samples: the target and where the read is (it slews like a tape) */
 static int32_t dly_lpl, dly_lpr, rv_lp_in, rv_lpl, rv_lpr, rv_yl, rv_yr;
@@ -100,6 +101,7 @@ static void fx_block(const patch_t *p, uint32_t quarter)
     d = p->v[P_CHO_RATE]; cho_inc = (uint32_t)(10 + ((d * d * 590) >> 14)) * 974u;   /* 0.1 .. 5.9 Hz */
     cho_depth_k = p->v[P_CHO_DEPTH] * 67;       /* x the triangle's +-2048 = Q16 samples: up to +-6 ms */
     cho_mix = p->v[P_CHO_MIX];
+    ens_on = p->v[P_CHO_MODE] & 1u;
     dly_mix = (p->v[P_DLY_MIX] * 180) >> 7;     /* wet up to 0.7 of the dry (Q8): the sum stays in range */
     rev_mix = (p->v[P_REV_MIX] * 180) >> 7;
     dly_fb = p->v[P_DLY_FB] * 250;              /* up to 0.97 */
@@ -361,7 +363,23 @@ static void fx_process(int32_t *out, const int32_t *cs, const int32_t *ds, const
     }
     for (i = 0; i < n; i++) {
         int32_t l = out[2u * i], r = out[2u * i + 1u];
-        if (cm) {                               /* two taps a quarter turn apart on one line, around 12 ms */
+        if (cm && ens_on) {                     /* (ITALO) ENSEMBLE, as the string machines' bucket brigades: three taps a third
+                                                 * of a turn apart, each swung by the slow LFO (RATE, DEPTH) and a fast ~5.6 Hz
+                                                 * shimmer at a fifth of the depth; the right side's three sit half a turn on */
+            int32_t k = cho_depth_k, kf = cho_depth_k / 5, wl, wr;
+            uint32_t a = cho_ph, f = ens_ph;
+            cho_ph += cho_inc;
+            ens_ph += 545440u;
+            line_write(&cho, cs[i]);
+            wl = line_read_q16_h(&cho, (529 << 16) + tri_q(a) * k + tri_q(f) * kf)
+               + line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0x55555555u) * k + tri_q(f + 0x55555555u) * kf)
+               + line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0xAAAAAAAAu) * k + tri_q(f + 0xAAAAAAAAu) * kf);
+            wr = line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0x80000000u) * k + tri_q(f + 0x2AAAAAAAu) * kf)
+               + line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0xD5555555u) * k + tri_q(f + 0x80000000u) * kf)
+               + line_read_q16_h(&cho, (529 << 16) + tri_q(a + 0x2AAAAAAAu) * k + tri_q(f + 0xD5555555u) * kf);
+            l += ((wl * 85 >> 8) * cm) >> 8;   /* (the three summed: a third each) */
+            r += ((wr * 85 >> 8) * cm) >> 8;
+        } else if (cm) {                        /* two taps a quarter turn apart on one line, around 12 ms */
             int32_t bl = (529 << 16) + tri_q(cho_ph) * cho_depth_k, br = (529 << 16) + tri_q(cho_ph + 0x40000000u) * cho_depth_k;
             cho_ph += cho_inc;
             line_write(&cho, cs[i]);

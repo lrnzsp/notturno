@@ -24,8 +24,10 @@ typedef struct {
     env_t fe, ae;
     svf_state_t f1;
     svf_coef_t c1;
-    lad_state_t lad;                            /* the 24 dB ladder */
-    lad_coef_t lc;
+    union {                                     /* (ITALO) one or the other, never both: the RAM stays as it was */
+        struct { lad_state_t lad; lad_coef_t lc; };   /* the 24 dB ladder */
+        struct { svf_state_t f2; svf_coef_t c2; };    /* TRAVEL's high-pass */
+    };
     uint32_t inc1, inc2, pw1, pw2;              /* this block's oscillator settings */
     int32_t amp0, amp1;                         /* Q15 at the block's start and end */
     int32_t pitch16, target16;                  /* Q16 semitones: the glide */
@@ -699,6 +701,12 @@ static void voice_block(voice_t *v, uint32_t card)
         + ((v->drift * vint) >> 7);             /* the vintage walk on the cutoff too: ~1/4 semitone at the default */
     if (g->ftype == F_LP24) lad_coef(&v->lc, cut, g->lad_k);
     else svf_coef(&v->c1, cut, g->reso_k);
+    if (g->ftype == F_TRAVEL) {                 /* (ITALO) the high-pass slider: 8 Hz .. 8 kHz, never above the low-pass (as
+                                                 * the original's two sliders, which cannot cross and leave silence) */
+        int32_t hp8 = (g->morph_q * 30962) >> 7;
+        if (hp8 > cut) hp8 = cut;
+        svf_coef(&v->c2, hp8, 5793);            /* k = sqrt 2: a plain 12 dB, the resonance stays on the low-pass */
+    }
     /* amp */
     velg = 32767 - ((((127 - (int32_t)v->vel) * (int32_t)pv[P_VEL_AMP]) >> 7) * 258);
     trem = 32767 - (((32767 - lfo) * g->lfo_ad) >> 8);
@@ -746,6 +754,7 @@ static void voice_render(voice_t *v, int32_t *out)
             case F_BP12: y = bp; break;
             case F_NOTCH: y = hp + lp; break;
             case F_SEM: y = lp + (((hp - lp) * morph_q) >> 7); break;   /* the SEM's LP .. notch .. HP pot */
+            case F_TRAVEL: y = svf_hp(&v->c2, &v->f2, lp); break;   /* (ITALO) low-pass, then high-pass */
             default: y = lp; break;
             }
         }

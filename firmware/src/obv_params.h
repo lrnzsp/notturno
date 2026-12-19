@@ -19,6 +19,7 @@ enum {
     P_CHO_RATE, P_CHO_DEPTH, P_CHO_MIX,
     P_DLY_TIME, P_DLY_FB, P_DLY_TONE, P_DLY_MIX,
     P_REV_SIZE, P_REV_DAMP, P_REV_PRE, P_REV_MIX,
+    P_CHO_MODE,                                 /* (ITALO) CHORUS / ENSEMBLE: right after the effects, so it is one of them */
     NPARAM
 };
 #define PATCH_NAME 10u
@@ -27,12 +28,13 @@ enum {
 #error "the patch outgrew PATCH_BYTES"
 #endif
 #define NPROG 99u                               /* 1-64 factory sounds, 65-99 INIT; the user's saves over them */
-#define NFACT 64u
+#define NFACT 78u                               /* (ITALO) 14 in front of OberVave's 64 */
 
 enum { K_NUM, K_BIP, K_ONOFF, K_WAVE, K_FTYPE, K_MODE, K_LSHAPE, K_LPHASE, K_TO, K_ARP, K_DIV, K_SEMI, K_MS, K_HZ,
-       K_PCT, K_CUT, K_OCT, K_MORPH, K_DDIV };
+       K_PCT, K_CUT, K_OCT, K_MORPH, K_DDIV, K_CHOMODE };
 enum { W_OFF, W_SAW, W_PLS, W_BOTH };
-enum { F_LP12, F_HP12, F_BP12, F_NOTCH, F_LP24, F_SEM, NFTYPE };   /* SEM: LP .. notch .. HP by MORPH */
+enum { F_LP12, F_HP12, F_BP12, F_NOTCH, F_LP24, F_SEM, F_TRAVEL, NFTYPE };   /* SEM: LP .. notch .. HP by MORPH;
+                                                   TRAVEL (ITALO): LP 12 then HP 12, MORPH = the high-pass slider */
 enum { M_POLY, M_DUAL, M_UNISON, M_MONO };
 enum { L_TRI, L_SAW, L_RAMP, L_SQR, L_SH, L_RND };
 enum { LP_SYNC, LP_FREE, LP_SPREAD };
@@ -109,10 +111,12 @@ static const pdef_t PDEF[NPARAM] = {
     [P_REV_DAMP] = {"DAMP", 127, 60, K_NUM, 0},
     [P_REV_PRE] = {"PRE-DLY", 127, 20, K_NUM, 0},
     [P_REV_MIX] = {"MIX", 127, 0, K_NUM, 0},
+    [P_CHO_MODE] = {"MODE", 1, 0, K_CHOMODE, 0},
 };
 
 static const char *const WAVE_NAME[4] = {"OFF", "SAW", "PULSE", "SAW+PLS"};
-static const char *const FTYPE_NAME[NFTYPE] = {"LP 12", "HP 12", "BP 12", "NOTCH", "LP 24", "SEM"};
+static const char *const FTYPE_NAME[NFTYPE] = {"LP 12", "HP 12", "BP 12", "NOTCH", "LP 24", "SEM", "TRAVEL"};
+static const char *const CHOMODE_NAME[2] = {"CHORUS", "ENSEMBL"};
 static const char *const MODE_NAME[4] = {"POLY", "DUAL", "UNISON", "MONO"};
 static const char *const LSHAPE_NAME[6] = {"TRI", "SAW", "RAMP", "SQUARE", "S&H", "RANDOM"};
 static const char *const LPHASE_NAME[3] = {"SYNC", "FREE", "SPREAD"};
@@ -143,7 +147,7 @@ static const page_t PAGE[NPAGE] = {
     [PG_VOICE] = {"VOICE", {P_MODE, P_UNI_N, P_UNI_DET, P_GLIDE}},
     [PG_OUTPUT] = {"OUTPUT", {P_VINTAGE, P_SPREAD, P_BEND, P_VOLUME}},
     [PG_ARP] = {"ARP", {P_ARP_MODE, P_ARP_DIV, P_ARP_OCT, P_ARP_GATE}},
-    [PG_CHORUS] = {"CHORUS", {P_CHO_RATE, P_CHO_DEPTH, P_CHO_MIX, -1}},
+    [PG_CHORUS] = {"CHORUS", {P_CHO_RATE, P_CHO_DEPTH, P_CHO_MIX, P_CHO_MODE}},
     [PG_DELAY] = {"DELAY", {P_DLY_TIME, P_DLY_FB, P_DLY_TONE, P_DLY_MIX}},
     [PG_REVERB] = {"REVERB", {P_REV_SIZE, P_REV_DAMP, P_REV_PRE, P_REV_MIX}},
     [PG_DRIVE] = {"DRIVE", {-1, -1, -1, -1}},   /* (VIBE) the drive send: TYPE, DRIVE, TONE, MIX – the settings', drawn by hand */

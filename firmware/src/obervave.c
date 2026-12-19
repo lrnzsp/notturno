@@ -56,7 +56,7 @@ static void app_audio(int32_t *out, uint32_t n)
 }
 
 /* ---- what survives a power-off: the user programs and the globals, one settings sector */
-#define NFXP (P_REV_MIX - P_CHO_RATE + 1u)     /* the effects' parameters */
+#define NFXP (P_CHO_MODE - P_CHO_RATE + 1u)    /* the effects' parameters ((ITALO) the chorus's MODE the last) */
 #define SET_VERSION 7u                          /* 7: 3.0, four tracks and the mixer; 3: 1.5, the programs in their own sectors;
                                                    2: 1.4, 32 programs in here */
 static struct {
@@ -100,7 +100,7 @@ static const char *const DV_NAME[NDV] = {"OVERDRV", "DIST", "FUZZ", "CRUSH"};
 enum { RQ_OFF, RQ_32, RQ_16, RQ_8, RQ_4, NRQ };   /* REC: unquantised, or to 1/32 .. 1/4 */
 static const char *const RQ_NAME[NRQ] = {"OFF", "1/32", "1/16", "1/8", "1/4"};
 static const uint8_t RQ_PER_QUARTER[NRQ] = {0, 8, 4, 2, 1};
-static const uint8_t TPROG_DEF[NTRK] = {0, 6, 42, 57};   /* DARK ARP, FAT BASS, WARM PAD, SOLO LEAD */
+static const uint8_t TPROG_DEF[NTRK] = {0, 4, 12, NFACT};   /* (ITALO) PAWN ARP, LADDER BS, STRING MCH, KICK: the demo pattern's band */
 typedef struct {                                /* SET_VERSION 3 (1.5.x): read once, to bring the globals over */
     uint8_t version, prog, tempo, midi_ch;
     int8_t tune, oct;
@@ -261,7 +261,7 @@ static void fx_sync(void)                       /* the effects as edited (FX pag
     for (i = 0; i < NFXP; i++) if (set.fx[i] != live_p[0].v[P_CHO_RATE + i]) { set.fx[i] = live_p[0].v[P_CHO_RATE + i]; ch = 1; }
     if (ch) { set.fx_ok = FX_OK; set_dirty = 1; set_t = fm1_ms; }
 }
-static int is_a_only(uint32_t p) { return p >= P_CHO_RATE && p <= P_REV_MIX; }   /* (the effects: one chain; each sound has its arp) */
+static int is_a_only(uint32_t p) { return p >= P_CHO_RATE && p <= P_CHO_MODE; }   /* (the effects: one chain; each sound has its arp) */
 static patch_t *ed_patch(uint32_t p) { return is_a_only(p) ? &live_p[0] : &live_p[seq_trk % NTRK]; }
 static uint32_t ed_prog(void) { return trk_prog[seq_trk % NTRK]; }
 static uint32_t ed_edited(void) { return trk_edited[seq_trk % NTRK]; }
@@ -938,7 +938,15 @@ static void param_value(char *s, uint32_t p, uint32_t v)   /* <= 7 characters */
     case K_ARP: scat(s, ARP_NAME[v % NARPMODE]); break;
     case K_DIV: scat(s, DIV_NAME[v % NDIV]); break;
     case K_DDIV: scat(s, DDIV_NAME[v % NDDIV]); break;
-    case K_MORPH:                               /* LP64 .. NOTCH .. HP63 */
+    case K_CHOMODE: scat(s, CHOMODE_NAME[v & 1u]); break;
+    case K_MORPH:                               /* LP64 .. NOTCH .. HP63; (ITALO) TRAVEL: the high-pass's corner */
+        if (ed_patch(P_FMORPH)->v[P_FTYPE] == F_TRAVEL) {
+            uint32_t hz = CUT_HZ[(v * 30962u >> 15) % 137u];
+            if (!v) scat(s, "HP OFF");
+            else if (hz < 1000u) { fmt_u(s, hz); scat(s, "Hz"); }
+            else { fmt_u(s, hz / 1000u); scat(s, "."); fmt_u(t, (hz / 100u) % 10u); scat(s, t); scat(s, "k"); }
+            break;
+        }
         if (v == 64u) scat(s, "NOTCH");
         else { scat(s, v < 64u ? "LP " : "HP "); fmt_u(t, v < 64u ? 64u - v : v - 64u); scat(s, t); }
         break;
@@ -971,7 +979,7 @@ static void draw_header(void)
     {   /* short words; mode, filter, HOLD, SEQ and REC always (at most 23 characters: MONO NOTCH HOLD SEQ REC); then,
          * as far as they fit, ARP, FX */
         static const char *const MODE_S[4] = {"POLY", "DUAL", "UNI", "MONO"};
-        static const char *const FT_S[NFTYPE] = {"LP12", "HP12", "BP12", "NOTCH", "LP24", "SEM"};
+        static const char *const FT_S[NFTYPE] = {"LP12", "HP12", "BP12", "NOTCH", "LP24", "SEM", "TRAV"};
         const uint8_t *pv = ed_patch(0)->v;     /* (the mode and filter of the sound the panel is on) */
         uint32_t arp = pv[P_ARP_MODE] != 0, fx = live.v[P_CHO_MIX] || live.v[P_DLY_MIX] || live.v[P_REV_MIX];
         uint32_t n = slen(MODE_S[pv[P_MODE] & 3u]) + 1u + slen(FT_S[pv[P_FTYPE] % NFTYPE])
@@ -2383,6 +2391,13 @@ static void app_main(void)
         for (t = 0; t < NTRK; t++) { set.tprog[t] = TPROG_DEF[t]; set.mix_lvl[t] = 100; set.mix_cho[t] = set.mix_dly[t] = set.mix_rev[t] = 0; set.mix_pan[t] = 0; }
         /* track A into the effects as OberVave always was (its program's chorus, delay, reverb); B-D are sent on purpose */
         set.mix_cho[0] = set.mix_dly[0] = set.mix_rev[0] = 127;
+        /* (ITALO) the demo's mix: the arp into the delay, the strings into the ensemble and the plate, the bass a touch of
+         * room, the kick dry */
+        set.mix_cho[0] = 40; set.mix_rev[0] = 90;
+        set.mix_rev[1] = 18;
+        set.mix_cho[2] = 127; set.mix_dly[2] = 20; set.mix_rev[2] = 110;
+        set.mix_lvl[0] = 84; set.mix_lvl[2] = 78; set.mix_lvl[3] = 112;
+        set.mix_pan[0] = -12; set.mix_pan[2] = 10;
         set.fx_ok = 0;                          /* (fx_sync below takes them from track A's program) */
         set.tprog[0] = set.prog;
         set.mix_mute = set.mix_solo = 0;
