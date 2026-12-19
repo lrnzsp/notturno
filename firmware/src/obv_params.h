@@ -20,6 +20,8 @@ enum {
     P_DLY_TIME, P_DLY_FB, P_DLY_TONE, P_DLY_MIX,
     P_REV_SIZE, P_REV_DAMP, P_REV_PRE, P_REV_MIX,
     P_CHO_MODE,                                 /* (ITALO) CHORUS / ENSEMBLE: right after the effects, so it is one of them */
+    P_BENDER, P_REPEAT, P_TVIB_RATE, P_TVIB_DEPTH,   /* (ITALO) the small Japanese mono's: a bend up into each note, the
+                                                 * envelopes retriggered (repeat), a vibrato of the filter of its own */
     NPARAM
 };
 #define PATCH_NAME 10u
@@ -28,15 +30,18 @@ enum {
 #error "the patch outgrew PATCH_BYTES"
 #endif
 #define NPROG 99u                               /* 1-64 factory sounds, 65-99 INIT; the user's saves over them */
-#define NFACT 78u                               /* (ITALO) 14 in front of OberVave's 64 */
+#define NFACT 80u                               /* (ITALO) 16 in front of OberVave's 64 */
 
 enum { K_NUM, K_BIP, K_ONOFF, K_WAVE, K_FTYPE, K_MODE, K_LSHAPE, K_LPHASE, K_TO, K_ARP, K_DIV, K_SEMI, K_MS, K_HZ,
-       K_PCT, K_CUT, K_OCT, K_MORPH, K_DDIV, K_CHOMODE };
-enum { W_OFF, W_SAW, W_PLS, W_BOTH };
+       K_PCT, K_CUT, K_OCT, K_MORPH, K_DDIV, K_CHOMODE, K_REP };
+enum { W_OFF, W_SAW, W_PLS, W_BOTH, W_CH1, W_CH2 };   /* (ITALO) CHO I / II: pulses with their own PWM, slow and deep /
+                                                   faster, as the small Japanese mono's two chorus waves */
 enum { F_LP12, F_HP12, F_BP12, F_NOTCH, F_LP24, F_SEM, F_TRAVEL, NFTYPE };   /* SEM: LP .. notch .. HP by MORPH;
                                                    TRAVEL (ITALO): LP 12 then HP 12, MORPH = the high-pass slider */
-enum { M_POLY, M_DUAL, M_UNISON, M_MONO };
+enum { M_POLY, M_DUAL, M_UNISON, M_MONO, M_PARA, M_DRUM, NMODE };   /* (ITALO) PARA: the string machine's one filter for
+                                                   all keys; DRUM: a synthesized kit, one instrument per note name */
 enum { L_TRI, L_SAW, L_RAMP, L_SQR, L_SH, L_RND };
+#define REP_IDX(v) (60u + ((uint32_t)(v) * 67u) / 127u)   /* (ITALO) REPEAT 1..127: the LFO table's 1 .. 30 Hz */
 enum { LP_SYNC, LP_FREE, LP_SPREAD };
 enum { TO_O1, TO_O2, TO_BOTH };
 enum { A_OFF, A_UP, A_DOWN, A_UPDN, A_RND, A_PLAY, NARPMODE };
@@ -48,11 +53,11 @@ typedef struct {
     uint8_t max, def, kind, cc;                 /* cc: a fixed MIDI CC, 0 = taken from 20 up in table order */
 } pdef_t;
 static const pdef_t PDEF[NPARAM] = {
-    [P_O1_WAVE] = {"WAVE", 3, W_SAW, K_WAVE, 0},
+    [P_O1_WAVE] = {"WAVE", W_CH2, W_SAW, K_WAVE, 0},
     [P_O1_PW] = {"PW", 127, 64, K_PCT, 0},
     [P_O1_LVL] = {"LEVEL", 127, 110, K_NUM, 0},
     [P_NOISE] = {"NOISE", 127, 0, K_NUM, 0},
-    [P_O2_WAVE] = {"WAVE", 3, W_SAW, K_WAVE, 0},
+    [P_O2_WAVE] = {"WAVE", W_CH2, W_SAW, K_WAVE, 0},
     [P_O2_PW] = {"PW", 127, 64, K_PCT, 0},
     [P_O2_LVL] = {"LEVEL", 127, 100, K_NUM, 0},
     [P_O2_SEMI] = {"SEMI", 48, 24, K_SEMI, 0},
@@ -86,7 +91,7 @@ static const pdef_t PDEF[NPARAM] = {
     [P_LFO_AMP] = {"AMP", 127, 0, K_NUM, 0},
     [P_LFO_PITCH_TO] = {"PITCH>", 2, TO_BOTH, K_TO, 0},
     [P_LFO_PWM_TO] = {"PWM>", 2, TO_BOTH, K_TO, 0},
-    [P_MODE] = {"MODE", 3, M_POLY, K_MODE, 0},
+    [P_MODE] = {"MODE", NMODE - 1, M_POLY, K_MODE, 0},
     [P_UNI_N] = {"VOICES", 8, 4, K_NUM, 0},
     [P_UNI_DET] = {"DETUNE", 127, 30, K_NUM, 0},
     [P_GLIDE] = {"GLIDE", 127, 0, K_MS, 5},
@@ -112,12 +117,16 @@ static const pdef_t PDEF[NPARAM] = {
     [P_REV_PRE] = {"PRE-DLY", 127, 20, K_NUM, 0},
     [P_REV_MIX] = {"MIX", 127, 0, K_NUM, 0},
     [P_CHO_MODE] = {"MODE", 1, 0, K_CHOMODE, 0},
+    [P_BENDER] = {"BENDER", 127, 0, K_NUM, 0},
+    [P_REPEAT] = {"REPEAT", 127, 0, K_REP, 0},
+    [P_TVIB_RATE] = {"TV RATE", 127, 82, K_HZ, 0},
+    [P_TVIB_DEPTH] = {"TV DEPTH", 127, 0, K_NUM, 0},
 };
 
-static const char *const WAVE_NAME[4] = {"OFF", "SAW", "PULSE", "SAW+PLS"};
+static const char *const WAVE_NAME[6] = {"OFF", "SAW", "PULSE", "SAW+PLS", "CHO I", "CHO II"};
 static const char *const FTYPE_NAME[NFTYPE] = {"LP 12", "HP 12", "BP 12", "NOTCH", "LP 24", "SEM", "TRAVEL"};
 static const char *const CHOMODE_NAME[2] = {"CHORUS", "ENSEMBL"};
-static const char *const MODE_NAME[4] = {"POLY", "DUAL", "UNISON", "MONO"};
+static const char *const MODE_NAME[NMODE] = {"POLY", "DUAL", "UNISON", "MONO", "PARA", "DRUM"};
 static const char *const LSHAPE_NAME[6] = {"TRI", "SAW", "RAMP", "SQUARE", "S&H", "RANDOM"};
 static const char *const LPHASE_NAME[3] = {"SYNC", "FREE", "SPREAD"};
 static const char *const TO_NAME[3] = {"OSC1", "OSC2", "BOTH"};
@@ -129,7 +138,7 @@ static const uint8_t DDIV_NUM[NDDIV] = {1, 1, 1, 3, 1, 3, 2}, DDIV_DEN[NDDIV] = 
 
 /* the pages: four knobs each (-1 = no knob) */
 typedef struct { const char *title; int8_t p[4]; } page_t;
-enum { PG_PERFORM, PG_OSC1, PG_OSC2, PG_VOICE, PG_OSCMOD, PG_FILTER, PG_FILTER2, PG_FENV, PG_AENV, PG_LFO, PG_LFODEST,
+enum { PG_PERFORM, PG_OSC1, PG_OSC2, PG_VOICE, PG_OSCMOD, PG_FILTER, PG_FILTER2, PG_BENDER, PG_FENV, PG_AENV, PG_LFO, PG_LFODEST,
        PG_LFO2, PG_ARP, PG_CHORUS, PG_DELAY, PG_REVERB, PG_DRIVE, PG_OUTPUT, PG_GLOBAL, PG_SCALE, PG_SETUP, PG_NET,   /* (3.6: SCALE after GLOBAL) (3.3, as native 3.2) VOICE under EDIT, after OSC 2 */
        PG_MIXER, PG_SEQ, NPAGE };              /* the mixer (VIBE), the sequencer's step view: drawn by hand */
 static const page_t PAGE[NPAGE] = {
@@ -139,6 +148,7 @@ static const page_t PAGE[NPAGE] = {
     [PG_OSCMOD] = {"OSC MOD", {P_SYNC, P_XMOD, P_ENV_O2, P_O2_FINE}},
     [PG_FILTER] = {"FILTER", {P_RESO, P_FENV_AMT, P_KEYTRK, P_FTYPE}},
     [PG_FILTER2] = {"FILTER +", {P_DRIVE, P_VEL_FLT, P_VEL_AMP, P_FMORPH}},
+    [PG_BENDER] = {"BENDER +", {P_BENDER, P_REPEAT, P_TVIB_RATE, P_TVIB_DEPTH}},   /* (ITALO) EDIT's 7th page */
     [PG_FENV] = {"FILTER ENV", {P_FA, P_FD, P_FS, P_FR}},
     [PG_AENV] = {"AMP ENV", {P_AA, P_AD, P_AS, P_AR}},
     [PG_LFO] = {"LFO", {P_LFO_SHAPE, P_LFO_RATE, P_LFO_DELAY, P_LFO_PHASE}},

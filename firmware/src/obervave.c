@@ -100,7 +100,7 @@ static const char *const DV_NAME[NDV] = {"OVERDRV", "DIST", "FUZZ", "CRUSH"};
 enum { RQ_OFF, RQ_32, RQ_16, RQ_8, RQ_4, NRQ };   /* REC: unquantised, or to 1/32 .. 1/4 */
 static const char *const RQ_NAME[NRQ] = {"OFF", "1/32", "1/16", "1/8", "1/4"};
 static const uint8_t RQ_PER_QUARTER[NRQ] = {0, 8, 4, 2, 1};
-static const uint8_t TPROG_DEF[NTRK] = {0, 4, 12, NFACT};   /* (ITALO) PAWN ARP, LADDER BS, STRING MCH, KICK: the demo pattern's band */
+static const uint8_t TPROG_DEF[NTRK] = {0, 4, 12, 15};   /* (ITALO) PAWN ARP, LADDER BS, STRING MCH, ITALO KIT: the demo pattern's band */
 typedef struct {                                /* SET_VERSION 3 (1.5.x): read once, to bring the globals over */
     uint8_t version, prog, tempo, midi_ch;
     int8_t tune, oct;
@@ -929,9 +929,12 @@ static void param_value(char *s, uint32_t p, uint32_t v)   /* <= 7 characters */
     switch (PDEF[p].kind) {
     case K_BIP: if (v < 64u) { scat(s, "-"); fmt_u(t, 64u - v); } else { scat(s, v > 64u ? "+" : ""); fmt_u(t, v - 64u); } scat(s, t); break;
     case K_ONOFF: scat(s, v ? "ON" : "OFF"); break;
-    case K_WAVE: scat(s, WAVE_NAME[v & 3u]); break;
+    case K_WAVE: scat(s, WAVE_NAME[v % 6u]); break;
     case K_FTYPE: scat(s, FTYPE_NAME[v % NFTYPE]); break;
-    case K_MODE: scat(s, MODE_NAME[v & 3u]); break;
+    case K_MODE: scat(s, MODE_NAME[v % NMODE]); break;
+    case K_REP:                                 /* (ITALO) REPEAT: off, else its rate */
+        if (!v) { scat(s, "OFF"); break; }
+        { uint32_t h = LFO_HZ_X100[REP_IDX(v)]; fmt_u(s, h / 100u); scat(s, "."); fmt_u(t, (h / 10u) % 10u); scat(s, t); scat(s, "Hz"); } break;
     case K_LSHAPE: scat(s, LSHAPE_NAME[v % 6u]); break;
     case K_LPHASE: scat(s, LPHASE_NAME[v % 3u]); break;
     case K_TO: scat(s, TO_NAME[v % 3u]); break;
@@ -978,16 +981,16 @@ static void draw_header(void)
     }
     {   /* short words; mode, filter, HOLD, SEQ and REC always (at most 23 characters: MONO NOTCH HOLD SEQ REC); then,
          * as far as they fit, ARP, FX */
-        static const char *const MODE_S[4] = {"POLY", "DUAL", "UNI", "MONO"};
+        static const char *const MODE_S[NMODE] = {"POLY", "DUAL", "UNI", "MONO", "PARA", "DRUM"};
         static const char *const FT_S[NFTYPE] = {"LP12", "HP12", "BP12", "NOTCH", "LP24", "SEM", "TRAV"};
         const uint8_t *pv = ed_patch(0)->v;     /* (the mode and filter of the sound the panel is on) */
         uint32_t arp = pv[P_ARP_MODE] != 0, fx = live.v[P_CHO_MIX] || live.v[P_DLY_MIX] || live.v[P_REV_MIX];
-        uint32_t n = slen(MODE_S[pv[P_MODE] & 3u]) + 1u + slen(FT_S[pv[P_FTYPE] % NFTYPE])
+        uint32_t n = slen(MODE_S[pv[P_MODE] % NMODE]) + 1u + slen(FT_S[pv[P_FTYPE] % NFTYPE])
                    + ((hold >> seq_trk & 1u) ? 5u : 0u) + (ctl_seq_run ? 4u : 0u) + (rec ? 4u : 0u);
         uint32_t room = ui_bat >= 0 ? 19u : 23u;   /* (the battery's cell is at the end of the line) */
         if (arp && n + 4u <= room) n += 4u; else arp = 0;
         if (fx && n + 3u <= room) n += 3u; else fx = 0;
-        scat(tags, MODE_S[pv[P_MODE] & 3u]);
+        scat(tags, MODE_S[pv[P_MODE] % NMODE]);
         scat(tags, " ");
         scat(tags, FT_S[pv[P_FTYPE] % NFTYPE]);
         if (arp) scat(tags, " ARP");
@@ -2396,7 +2399,7 @@ static void app_main(void)
         set.mix_cho[0] = 40; set.mix_rev[0] = 90;
         set.mix_rev[1] = 18;
         set.mix_cho[2] = 127; set.mix_dly[2] = 20; set.mix_rev[2] = 110;
-        set.mix_lvl[0] = 84; set.mix_lvl[2] = 78; set.mix_lvl[3] = 112;
+        set.mix_lvl[0] = 84; set.mix_lvl[2] = 82; set.mix_lvl[3] = 88;
         set.mix_pan[0] = -12; set.mix_pan[2] = 10;
         set.fx_ok = 0;                          /* (fx_sync below takes them from track A's program) */
         set.tprog[0] = set.prog;
@@ -2521,7 +2524,7 @@ static void app_main(void)
                             say(HINT[seq_view]);
                             entry_reset();
                         } else if (LL[k] == L_EDIT && is_seq_page(page) && SV_ENTRY(seq_view)) seq_clear_cursor();
-                        else if (LL[k] == L_EDIT) np = cycle_page(PG_OSC1, 6);
+                        else if (LL[k] == L_EDIT) np = cycle_page(PG_OSC1, 7);   /* ((ITALO) BENDER + the 7th) */
                         else if (LL[k] == L_FX) np = cycle_page(PG_CHORUS, 4);
                         else if (LL[k] == L_GLO) np = page == PG_GLOBAL ? PG_OUTPUT : page == PG_OUTPUT ? PG_SCALE : page == PG_SCALE ? PG_SETUP : page == PG_SETUP && !BOARD_SMK37 ? PG_NET : PG_GLOBAL;   /* (3.6: SCALE, 3.7: SETUP, 4.0: NETWORK, the FM-1's) */
                         else if (is_seq_page(page) && seq_view == SV_SLOTS) { mem_do(); entry_reset(); }   /* MEMORY: SAVE does it */
@@ -2805,7 +2808,7 @@ static void app_main(void)
         }
         fm1_led_key(BTN_SEQ, seq_shown());
         fm1_led_key(BTN_HOME, page == PG_PERFORM);
-        fm1_led_key(BTN_EDIT, page >= PG_OSC1 && page <= PG_FILTER2);
+        fm1_led_key(BTN_EDIT, page >= PG_OSC1 && page <= PG_BENDER);
         fm1_led_key(BTN_ENV, page == PG_FENV || page == PG_AENV);
         fm1_led_key(BTN_LFO, page >= PG_LFO && page <= PG_LFO2);
         fm1_led_key(BTN_FX, page >= PG_CHORUS && page <= PG_DRIVE);

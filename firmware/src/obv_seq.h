@@ -100,9 +100,24 @@ static void pat_italo(pattern_t *p)
             for (k = 0; k < SEQ_CHORD; k++) c->note[k] = PAD[b][k];
             c->gate = i == 15u ? 112 : GATE_TIE; c->vel = 90;
         }
-    for (i = 0; i < 16u; i += 4u) { step_t *d = &p->st[3][i]; d->note[0] = 36; d->vel = 118; d->gate = 50; }
-    p->trk[0].len = p->trk[1].len = p->trk[2].len = 64;
-    p->trk[3].len = 16;
+    for (i = 0; i < 64u; i++) {                 /* (ITALO) D the kit: kick on the beats, clap on 2 and 4, the open hat on the
+                                                 * off-beats, closed sixteenths between; the last beat a tom fill */
+        step_t *d = &p->st[3][i];
+        uint32_t q = i & 15u, n = 0;
+        if (i >= 60u) {
+            static const uint8_t FILL[4] = {45, 45, 43, 41};
+            d->note[n++] = FILL[i - 60u];
+            if (i == 60u) d->note[n++] = 36;
+            d->vel = (uint8_t)(100 + (i - 60u) * 6u); d->gate = 50;
+            continue;
+        }
+        if (!(q & 3u)) d->note[n++] = 36;
+        if (q == 4u || q == 12u) d->note[n++] = 39;
+        d->note[n++] = (q & 3u) == 2u ? 46 : 42;
+        d->vel = (q & 3u) == 2u ? 96 : !(q & 3u) ? 118 : 74;
+        d->gate = 50;
+    }
+    p->trk[0].len = p->trk[1].len = p->trk[2].len = p->trk[3].len = 64;
 }
 static void pat_factory(uint32_t n, pattern_t *p)   /* a pattern never saved: empty, four bars of sixteenths */
 {

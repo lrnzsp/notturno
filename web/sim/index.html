@@ -5,6 +5,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>OberVave ITALO · simulatore FM-1</title>
+<meta name="claude:search" content="A browser simulator of the M-VAVE FM-1 pocket synthesizer running a modified OberVave firmware compiled to WebAssembly. You press Start audio and play it from the on-screen panel, the piano keys or the computer keyboard, with a four-track demo pattern. It looks like a dark hardware panel with a pixel screen, knobs and buttons. Also called a virtual analog synth emulator or firmware simulator.">
 <meta name="description" content="OberVave, an 8-voice analog-style polysynth firmware for the FM-1, running in your browser: the firmware's own code compiled to WebAssembly.">
 <link rel="icon" href="logo.png">
 <link rel="stylesheet" href="sim.css">
@@ -70,13 +71,15 @@
 
   <section class="info">
 <div class="box">
-<h2>ITALO, prima prova</h2>
+<h2>ITALO, seconda prova</h2>
 <ul>
-<li><b>Start audio</b>, poi <b>Spazio</b> (PLAY): parte la demo in La minore (Am F C G), quattro tracce. Spazio di nuovo la ferma.</li>
-<li><b>Programmi 1-14</b> (frecce &uarr; &darr; o PRESETS): il banco Italo. 1-4 alla miniKORG 700S, 5-6 al Moog Source, 7-12 le ricette noir, 13-14 la string machine.</li>
-<li><b>Filtro TRAVEL</b>: EDIT &rarr; pagina FILTER, manopola TYPE. Nella pagina FILTER + la manopola MORPH &egrave; il cursore del passa alto, CUTOFF quello del passa basso.</li>
-<li><b>ENSEMBLE</b>: FX &rarr; pagina CHORUS, manopola 4 (MODE).</li>
-<li><b>Traccia</b>: manopola ALGORITHM sceglie A-D (A arp, B basso, C archi, D cassa). La tastiera suona la traccia scelta.</li>
+<li><b>Start audio</b>, poi <b>Spazio</b> (PLAY): demo in La minore (Am F C G). A arpeggio, B basso, C archi paraphonic, D batteria. Spazio di nuovo la ferma.</li>
+<li><b>Programmi 1-16</b> (frecce &uarr; &darr; o PRESETS). 1-4 e 15 alla miniKORG 700S, 5-6 al Moog Source, 7-12 le ricette noir, 13-14 string machine (PARA), 16 la batteria.</li>
+<li><b>Batteria</b> (16 ITALO KIT, modo DRUM): ogni nota &egrave; uno strumento, in ogni ottava. C cassa, C# rim, D rullante, D# clap, E rullante 2, F tom basso, F# charleston chiuso, G tom medio, G# charleston pedale, A tom alto, A# charleston aperto, B campanaccio. FINE accorda, DECAY allunga, CUTOFF colora, NOISE d&agrave; lo schiocco ai rullanti.</li>
+<li><b>PARA</b> (VOICE &rarr; MODE): una sola voce per tutti i tasti, un filtro e un inviluppo comuni, come una string machine. ATTACK e RELEASE sono quelli di ogni tasto.</li>
+<li><b>BENDER +</b> (EDIT, settima pagina): BENDER, REPEAT, TV RATE e TV DEPTH, la vibrato del filtro. Onde <b>CHO I</b> e <b>CHO II</b> in OSC 1 e OSC 2.</li>
+<li><b>Filtro TRAVEL</b>: EDIT &rarr; FILTER, manopola TYPE; MORPH (FILTER +) &egrave; il passa alto. <b>ENSEMBLE</b>: FX &rarr; CHORUS, manopola 4.</li>
+<li><b>Traccia</b>: manopola ALGORITHM sceglie A-D. La tastiera suona la traccia scelta.</li>
 </ul>
 </div>
     <div class="box">
