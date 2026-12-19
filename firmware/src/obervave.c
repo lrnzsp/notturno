@@ -42,6 +42,16 @@ static void clk_tick(uint32_t now);
 
 static cpu_meter_t cpu_m;                     /* the GLOBAL page: the slowest half of the last 2 s, the late ones */
 
+
+/* ---- (NOTTURNO) measured on the device, asked for over USB-MIDI (tools/notturno_stats.py):
+ *   F0 7D 4E 54 00 F7      -> F0 7D 4E 54 01 {v0..v11 as three 7-bit bytes each} F7
+ *   F0 7D 4E 54 02 b F7    -> button b tapped (pressed now, let go ~120 ms later), to walk the pages from a computer
+ * v: 0 format, 1 render peak us (2 s), 2 render mean us since the last ask, 3 late halves, 4 core-1 peak us,
+ * 5 page draw max us, 6 scene draw max us, 7 main loop pass max us (all since the last ask), 8 free stack bytes
+ * (core 0, never touched), 9 voices sounding, 10 seconds up, 11 page */
+static volatile uint32_t st_rsum, st_rn;        /* the audio halves' render time, summed in the ISR */
+static uint32_t st_page_us, st_scene_us, st_loop_us, st_inj, st_inj_rel, st_inj_t;
+
 static void app_audio(int32_t *out, uint32_t n)
 {
 #ifndef OBV_HOST
@@ -52,6 +62,7 @@ static void app_audio(int32_t *out, uint32_t n)
 #ifndef OBV_HOST
     ui_render_us = (fm1_ticks() - t0) / FM1_TICKS_PER_US;
     cpu_meter_add(&cpu_m, ui_render_us, fm1_ms);
+    st_rsum += ui_render_us; st_rn++;           /* (NOTTURNO: the mean, for stats_poll) */
 #endif
 }
 
@@ -2423,6 +2434,56 @@ static void trk_clear(void)
 }
 #include "obv_link.h"                          /* (3.4) VIBE LINK: the FM-1 as the VIBE's controller */
 #include "obv_backup.h"                        /* (3.5) the backup page: programs, patterns, settings to a file and back */
+#ifndef OBV_HOST
+#define ST_MARK 0x4E544B53u                     /* "NTKS": the main stack, painted below where it stood at boot */
+static void st_paint(void)
+{
+    volatile uint32_t here;
+    uint32_t *p = (uint32_t *)(uintptr_t)_ustack_lo, *end = (uint32_t *)((uintptr_t)&here - 512u);
+    while (p < end) *p++ = ST_MARK;
+}
+static uint32_t st_stack_free(void)
+{
+    uint32_t *p = (uint32_t *)(uintptr_t)_ustack_lo, n = 0;
+    while (p[n] == ST_MARK && n < 8192u) n++;
+    return 4u * n;
+}
+static void stats_poll(void)
+{
+    const uint8_t *p;
+    uint32_t n;
+    if (st_inj_rel && fm1_ms - st_inj_t >= 120u) st_inj_rel |= 0x80000000u;   /* (the tap's release, a few passes on) */
+    if (!ota_frame_get(&p, &n) || n < 4u || p[0] != 0x7Du || p[1] != 'N' || p[2] != 'T')
+        return;
+    if (p[3] == 2u && n == 5u && p[4] < 32u) {
+        st_inj |= 1u << p[4]; st_inj_rel = 1u << p[4]; st_inj_t = fm1_ms;
+    } else if (p[3] == 0u) {
+        static uint32_t sum0, n0;
+        uint32_t v[12], k, s = st_rsum, c = st_rn, act = 0;
+        uint8_t m[6 + 36];
+        for (k = 0; k < NV; k++) act += ui_vlevel[k] > 300;
+        v[0] = 1; v[1] = cpu_m.peak; v[2] = c != n0 ? (s - sum0) / (c - n0) : 0u; v[3] = cpu_m.over;
+        v[4] = ui_c1_pk; v[5] = st_page_us; v[6] = st_scene_us; v[7] = st_loop_us; v[8] = st_stack_free();
+        v[9] = act; v[10] = fm1_ms / 1000u; v[11] = page;
+        sum0 = s; n0 = c; st_page_us = st_scene_us = st_loop_us = 0;
+        m[0] = 0xF0; m[1] = 0x7D; m[2] = 'N'; m[3] = 'T'; m[4] = 1;
+        for (k = 0; k < 12u; k++) { m[5 + 3 * k] = v[k] & 127u; m[6 + 3 * k] = v[k] >> 7 & 127u; m[7 + 3 * k] = v[k] >> 14 & 127u; }
+        m[41] = 0xF7;
+        ota_frame_done();
+        if (usb.config) ota_wire_send(m, sizeof m);
+        return;
+    }
+    ota_frame_done();
+}
+static uint32_t st_now(void) { return fm1_ticks(); }
+#define ST_US(t0) ((fm1_ticks() - (t0)) / FM1_TICKS_PER_US)
+#else
+static void st_paint(void) {}
+static void stats_poll(void) {}
+static uint32_t st_now(void) { return 0; }
+#define ST_US(t0) ((void)(t0), 0u)
+#endif
+
 static void app_main(void)
 {
     uint32_t k, i, t_led = 0, t_scope = 0, t_page = 0, t_hdr = 0, leds_q = 1;
@@ -2515,10 +2576,13 @@ static void app_main(void)
 
     nt_splash();                                /* (ITALO) the night drive instead of the panel's logo */
     scope_state = 1;
+    st_paint();                                 /* (NOTTURNO) how deep the main stack goes, for stats_poll */
 
     for (;;) {
         uint32_t rel, b, lit = 0, base = (uint32_t)(KEY0 + 12 * set.oct), np = page;
         int32_t e;
+        {   static uint32_t lt; uint32_t now = st_now(), d = ST_US(lt); if (lt && d > st_loop_us) st_loop_us = d; lt = now; (void)now; }
+        stats_poll();
         if (mirror_poll()) {                    /* FM-1 Mirror opened (or rows were lost): everything drawn again */
             lcd_fill(0, 0, 240, 240, C_PANEL);
             dirty_hdr = dirty_page = dirty_steps = dirty_tags = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
@@ -2562,6 +2626,8 @@ static void app_main(void)
         /* buttons, as sloopDX: tapped = its pages, held = a layer, HOME while held = locked open (any layer button
          * then only lets it go); PLAY, REC, OCT work inside a layer */
         b = fm1_input_edges(&rel);
+        if (st_inj) { b |= st_inj; st_inj = 0; }    /* (NOTTURNO) a tap asked for over MIDI (stats_poll) */
+        if (st_inj_rel >> 31) { rel |= st_inj_rel & 0x7FFFFFFFu; st_inj_rel = 0; }
         if (set.link) link_buttons(b, rel);     /* (3.4) VIBE LINK ON: the buttons go out as well */
         if (b & ~(1u << BTN_SAVE)) mem_arm = 0;   /* (MEMORY's question: any other button says no) */
         {
@@ -2918,8 +2984,8 @@ static void app_main(void)
             static uint32_t t_scene;
             if (bat_poll()) dirty_page = 1;
             if (dirty_hdr || dirty_tags) { dirty_hdr = dirty_tags = 0; dirty_page = 1; }
-            if (dirty_page && fm1_ms - t_page >= 30u) { dirty_page = 0; t_page = fm1_ms; draw_page(); }
-            if (fm1_ms - t_scene >= 50u) { t_scene = fm1_ms; draw_scene(); }
+            if (dirty_page && fm1_ms - t_page >= 30u) { uint32_t t0 = st_now(), d; dirty_page = 0; t_page = fm1_ms; draw_page(); d = ST_US(t0); if (d > st_page_us) st_page_us = d; }
+            if (fm1_ms - t_scene >= 50u) { uint32_t t0 = st_now(), d; t_scene = fm1_ms; draw_scene(); d = ST_US(t0); if (d > st_scene_us) st_scene_us = d; }
         } else
         if (is_seq_page(page)) {                /* the full-screen sequencer: its own strips */
             static uint32_t top_key, t_seq, info_key;

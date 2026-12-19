@@ -7,6 +7,7 @@
  * lcd.c hands every RAMWR's pixels here (LCD_MIRROR): they become rows for screen_mirror. The app's hello is taken
  * from the platform's SysEx frame before platform_poll would drop it (not an update), the rows go out through the
  * same SysEx queue as the installer's replies. Dinghy's platform files stay as they are. */
+#define SM_BUFFER 8192                          /* (NOTTURNO) half of 16 KB: a full redraw waits on the USB instead (only while the mirror is open) */
 #include "screen_mirror/screen_mirror.c"
 
 static uint32_t mr_x0, mr_x1, mr_x, mr_y;        /* the window lcd.c writes into, and where its next pixel goes */

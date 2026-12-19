@@ -1279,9 +1279,14 @@ static void usb_poll(void)                              /* TIMER5 ISR, 2 kHz */
 
 static void usb_start(void)                             /* boot, or main-loop retry while usb.up == 0 */
 {
+    static uint8_t booted;
     usb.timeouts = 0;
     fm1_usb_reset();                                    /* reset whatever the ROM left */
-    fm1_delay_ms(25);
+    /* NOTTURNO: after a warm reset (update loader <-> app) the host saw us leave only ~30 ms earlier; an Apple
+     * Silicon Mac that is still tearing the old device down left the new one half enumerated (no MIDI port)
+     * 2 times out of 3. Off for 400 ms at boot: the host finishes, then sees a clean connect. Retries stay short. */
+    fm1_delay_ms(booted ? 25u : 400u);
+    booted = 1;
     fm1_usb_attach(ep0buf);
     sie_wr(S_POWER, 0x60);
     sie_wr(S_INTRUSBE, 0x07);                           /* suspend, resume, reset (polled) */
