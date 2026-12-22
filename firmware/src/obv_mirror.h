@@ -30,8 +30,10 @@ static int mr_send(const uint8_t *m, unsigned n)        /* (main loop: only what
 #else                                            /* the host has no USB: nothing is ever asked for or sent */
 static int mr_send_wait(const uint8_t *m, unsigned n) { (void)m; (void)n; return -1; }
 static int mr_send(const uint8_t *m, unsigned n) { (void)m; (void)n; return -1; }
-static int ota_frame_get(const uint8_t **p, uint32_t *n) { (void)p; (void)n; return 0; }
-static void ota_frame_done(void) {}
+static uint8_t host_sx[1024]; static uint32_t host_sx_n;   /* (tests/host.c "T sx HEX": a frame from the computer) */
+static int ota_frame_get(const uint8_t **p, uint32_t *n) { if (!host_sx_n) return 0; *p = host_sx; *n = host_sx_n; return 1; }
+static void ota_frame_done(void) { host_sx_n = 0; }
+static void host_sx_reply(const uint8_t *m, uint32_t n) { uint32_t i; (void)m; printf("%6u ms  SX", (unsigned)fm1_ms); for (i = 0; i < n; i++) printf(" %02X", m[i]); printf("\n"); }
 #endif
 
 static void lcd_mirror_window(uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1)

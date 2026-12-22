@@ -27,7 +27,7 @@ typedef struct {
     union {                                     /* (ITALO) one or the other, never both: the RAM stays as it was */
         struct { lad_state_t lad; lad_coef_t lc, lc0; };   /* the 24 dB ladder */
         struct { svf_state_t f2; svf_coef_t c2, c20; };    /* TRAVEL's high-pass */
-        struct { uint32_t mph[6]; int32_t te, ne, pe; uint8_t inst, choke; } dr;   /* a DRUM hit: the hat's six
+        struct { uint32_t mph[6]; int32_t te, ne, pe; uint8_t inst, choke, kit; } dr;   /* a DRUM hit: the hat's six
                                                  * square phases, the tone's, the noise's and the pitch's decays (Q24) */
     };
     int32_t bnd8;                               /* (ITALO) BENDER: the bend still to come, Q8 semitones (to 0) */
@@ -174,20 +174,8 @@ enum { DK_KICK, DK_RIM, DK_SNARE, DK_CLAP, DK_SNARE2, DK_TOMLO, DK_HATC, DK_TOMM
 enum { DKK_TONE, DKK_METAL, DKK_BELL, DKK_CLAP };
 enum { DKN_BP, DKN_HP, DKN_RAW };
 typedef struct { int16_t p8, p8b; uint16_t t_ms, n_ms; uint8_t pdep, p_ms; uint8_t ncut, nmode, tlev, nlev; int8_t pan; uint8_t kind, snap; } dkit_t;
-static const dkit_t DKIT[NDK] = {               /* tone(s) Q8 semitones, decays, pitch drop (semitones, ms), noise */
-    [DK_KICK]   = {8199, 0,     300, 7,   24, 32, 0,   DKN_RAW, 96,  30,  0,   DKK_TONE, 0},
-    [DK_RIM]    = {23654, 0,    22,  18,  0,  1,  100, DKN_BP,  70,  64,  -10, DKK_TONE, 1},
-    [DK_SNARE]  = {13824, 16389, 110, 200, 4, 20, 95,  DKN_HP,  80,  104, 6,   DKK_TONE, 1},
-    [DK_CLAP]   = {0, 0,        0,   170, 0,  1,  86,  DKN_BP,  0,   127, -6,  DKK_CLAP, 1},
-    [DK_SNARE2] = {14846, 17152, 70, 130, 3,  15, 101, DKN_HP,  70,  108, 8,   DKK_TONE, 1},
-    [DK_TOMLO]  = {11008, 0,    320, 40,  8,  70, 90,  DKN_BP,  127, 18,  -30, DKK_TONE, 0},
-    [DK_HATC]   = {0, 0,        45,  0,   0,  1,  118, DKN_HP,  100, 0,   22,  DKK_METAL, 0},
-    [DK_TOMMID] = {12557, 0,    280, 35,  8,  60, 92,  DKN_BP,  127, 18,  -6,  DKK_TONE, 0},
-    [DK_HATP]   = {0, 0,        90,  0,   0,  1,  118, DKN_HP,  90,  0,   22,  DKK_METAL, 0},
-    [DK_TOMHI]  = {13824, 0,    240, 30,  8,  50, 95,  DKN_BP,  127, 18,  24,  DKK_TONE, 0},
-    [DK_HATO]   = {0, 0,        420, 0,   0,  1,  116, DKN_HP,  95,  0,   26,  DKK_METAL, 0},
-    [DK_BELL]   = {18612, 20396, 300, 0,  0,  1,  100, DKN_BP,  110, 0,   14,  DKK_BELL, 0},
-};
+#include "obv_kits.h"                           /* (NOTTURNO) ten kits, made by tools/gen_kits.py; 0 = ITALO, as it was */
+#include "obv_sampler.h"
 static const int16_t DK_METAL8[6] = {14286, 16031, 16891, 18427, 18572, 20314};   /* the hats' six squares (the 808's) */
 static const uint16_t DK_SCALE[16] = {64, 76, 91, 108, 128, 152, 181, 215, 256, 304, 362, 431, 512, 609, 724, 861};   /* DECAY: Q8 */
 static inline int32_t dk_coef(uint32_t ms)      /* a decay of ms per block (Q16) */
@@ -265,7 +253,9 @@ static uint32_t voice_alloc(uint32_t part)
         if (vc[v].ae.stage == E_IDLE && !KEPT(v)) { rr = v + 1u; return v; }
     }
     for (v = 0; v < NV; v++)
-        if (!KEPT(v) && !vc[v].gate && vc[v].seq < best) { best = vc[v].seq; pick = v; }
+        if (!KEPT(v) && !vc[v].gate && !(vc[v].drum == 1u && vc[v].lfo_blk < 250u) && vc[v].seq < best) { best = vc[v].seq; pick = v; }
+                                                /* (NOTTURNO: a hit is a released card from its start; its first 90 ms are not
+                                                 * taken for a pad's note while anything else will do: the kick keeps its body) */
     if (best == 0xFFFFFFFFu)
         for (v = 0; v < NV; v++)
             if (!KEPT(v) && vc[v].seq < best) { best = vc[v].seq; pick = v; }
@@ -306,11 +296,11 @@ static uint32_t uni_count(uint32_t part)
 static uint8_t grp_v[NPART][NV];                /* each sound's group: its cards, in spread order */
 static uint32_t grp_n[NPART];
 
-static void drum_start(voice_t *v, uint32_t inst)   /* (ITALO) after voice_start: the hit from its first sample */
+static void drum_start(voice_t *v, uint32_t inst, uint32_t kit)   /* (ITALO) after voice_start: the hit from its first sample */
 {
     v->drum = 1;
     memset(&v->dr, 0, sizeof v->dr);
-    v->dr.inst = (uint8_t)inst;
+    v->dr.inst = (uint8_t)inst; v->dr.kit = (uint8_t)kit;
     v->dr.te = v->dr.ne = v->dr.pe = ENV_ONE;
     v->o1.ph = v->o2.ph = 0;                    /* (the body from its zero crossing: no click but the stick's) */
     v->f1.ic1 = v->f1.ic2 = 0;
@@ -337,15 +327,15 @@ static void voice_trigger(uint32_t part, uint32_t note, uint32_t vel)
                                                  * an instrument struck again cuts its last hit (as the machines' voices) */
         static const uint8_t MAP[12] = {DK_KICK, DK_RIM, DK_SNARE, DK_CLAP, DK_SNARE2, DK_TOMLO, DK_HATC, DK_TOMMID, DK_HATP,
                                         DK_TOMHI, DK_HATO, DK_BELL};
-        uint32_t inst = MAP[note % 12u], v;
+        uint32_t inst = MAP[note % 12u], v, kit = pv[P_FMORPH] < NKIT ? pv[P_FMORPH] : NKIT - 1u;   /* (NOTTURNO: MORPH = the KIT) */
         for (v = 0; v < NV; v++) {
             voice_t *w = &vc[v];
             if (w->part != part || w->drum != 1u || w->ae.stage == E_IDLE) continue;
             if (w->dr.inst == inst || (w->dr.inst == DK_HATO && (inst == DK_HATC || inst == DK_HATP))) w->dr.choke = 1;
         }
         v = voice_alloc(part);
-        voice_start(&vc[v], part, note, vel, 0, (DKIT[inst].pan * spread) >> 6);
-        drum_start(&vc[v], inst);
+        voice_start(&vc[v], part, note, vel, 0, (DKIT[kit][inst].pan * spread) >> 6);
+        drum_start(&vc[v], inst, kit);
         vc[v].grp = 0;
         return;
     } else if (mode == M_PARA) {                /* (ITALO) one card for the sound; each key adds its oscillators to it */
@@ -801,7 +791,7 @@ static void drum_block(voice_t *v, uint32_t card)
 {
     const part_t *g = &pt[v->part];
     const uint8_t *pv = g->p->v;
-    const dkit_t *k = &DKIT[v->dr.inst % NDK];
+    const dkit_t *k = &DKIT[v->dr.kit % NKIT][v->dr.inst % NDK];
     uint32_t sc = DK_SCALE[(pv[P_AD] >> 3) & 15u];
     int32_t tune8 = ((int32_t)pv[P_O2_FINE] - 64) * 48, cut8, velg, gn, ct, cn, top;
     ct = dk_coef((k->t_ms * sc) >> 8);
@@ -839,14 +829,16 @@ static void drum_render(voice_t *v, int32_t *out)
 {
     const part_t *g = &pt[v->part];
     const uint8_t *pv = g->p->v;
-    const dkit_t *k = &DKIT[v->dr.inst % NDK];
+    const dkit_t *k = &DKIT[v->dr.kit % NKIT][v->dr.inst % NDK];
     uint32_t i, j, minc[6] = {0, 0, 0, 0, 0, 0}, inc1 = v->inc1, inc2 = v->inc2;
     int32_t a0 = v->amp0, da = v->amp1 - v->amp0, n0 = (int32_t)v->pw1, dn = (int32_t)v->pw2 - (int32_t)v->pw1;
-    int32_t gl = v->gl, gr = v->gr, drv = g->drive_q12, tl = k->tlev;
+    const kitx_t *kx = &KITX[v->dr.kit % NKIT];
+    int32_t gl = (v->gl * kx->lev) >> 6, gr = (v->gr * kx->lev) >> 6, drv = (g->drive_q12 * (int32_t)kx->drv) >> 8, tl = k->tlev, yh = 0;
+    uint32_t hm = kx->hold - 1u;                /* (a power of two: 1, 2, 4 within the block's 16) */
     int32_t nl = k->snap ? (k->nlev * (32 + (int32_t)pv[P_NOISE])) / 159 : k->nlev;
     if (k->kind == DKK_METAL) {
         int32_t tune8 = ((int32_t)pv[P_O2_FINE] - 64) * 48;
-        for (j = 0; j < 6u; j++) minc[j] = pitch_inc(DK_METAL8[j] + tune8);
+        for (j = 0; j < 6u; j++) minc[j] = pitch_inc(DK_METAL8[j] + tune8 + kx->metal8);
     }
     for (i = 0; i < CTL; i++) {
         int32_t ta = a0 + ((da * (int32_t)i) >> 4), na = n0 + ((dn * (int32_t)i) >> 4), y = 0, t, nz, lp, bp, hp;
@@ -880,6 +872,7 @@ static void drum_render(voice_t *v, int32_t *out)
             break;
         }
         y = sat_in(((y >> 3) * drv) >> 9);
+        if (kx->drop) { if (!(i & hm)) yh = (y >> (kx->drop + 3)) * (1 << (kx->drop + 3)); y = yh; }   /* (CASSETTA, TASCABILE: an old sampler's rate and bits) */
         out[2u * i] += (y * gl) >> 12;
         out[2u * i + 1u] += (y * gr) >> 12;
     }
@@ -1260,6 +1253,7 @@ static void engine_audio(int32_t *out, uint32_t n)
     for (i = 0; i < n; i++) snd_c[i] = snd_d[i] = snd_r[i] = snd_v[i] = 0;
     for (b = 0; b < n; b += CTL) {
         engine_events();
+        smp_take();
         eng_t += CTL;
         if (ctl_arp_restart) { ctl_arp_restart = 0; for (p = 0; p < NPART; p++) { arp[p].pos = 0; arp[p].cnt = 0xFFFFFFFFu; } }
         for (p = 0; p < NPART; p++) arp_tick(p);
@@ -1300,6 +1294,7 @@ static void engine_audio(int32_t *out, uint32_t n)
         if (pk > ui_trk_peak[p]) ui_trk_peak[p] = pk;
         }
     }
+    smp_render(out, snd_c, snd_d, snd_r, n);    /* (NOTTURNO) the sampler: its own voices, its own sends */
     for (i = 0; i < n; i++) {                   /* the output stage: a gentle tanh, never a hard clip */
         int32_t l = softclip((clampi(out[2u * i], -262144, 262143) >> 2) * vol_q12 >> 10);
         int32_t r = softclip((clampi(out[2u * i + 1u], -262144, 262143) >> 2) * vol_q12 >> 10);
@@ -1348,7 +1343,7 @@ static int engine_quiet(void)
     uint32_t v;
     for (v = 0; v < NV; v++)
         if (vc[v].ae.stage != E_IDLE || vc[v].gate) { quiet_idle = 0; return 0; }
-    if (nq_r != nq_w) { quiet_idle = 0; return 0; }
+    if (nq_r != nq_w || smq_r != smq_w || smp_sounding()) { quiet_idle = 0; return 0; }
     if (!quiet_idle) { quiet_idle = 1; quiet_idle_t = fm1_ms; }
     if (fm1_ms - eng_loud_ms >= QUIET_MS) return 1;
     return fm1_ms - quiet_idle_t >= QUIET_WAIT_MS && fm1_ms - eng_soft_ms >= QUIET_MS;

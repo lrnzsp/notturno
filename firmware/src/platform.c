@@ -145,7 +145,9 @@ static void nw_out_tap(uint32_t pkt);           /* MIDI out over the radio too (
 #define SLOTS_AT 0x00099000u                    /* (3.0) the patterns of four tracks: NBLOB slots of SLOT_SECT sectors, after the
                                                  * programs in FL_DATA (0x99000..0xB8FFF) */
 #define SLOT_SECT 4u
-#define FL_RANGE_OK(off, n) (FL_IN(off, n, FL_OTA_LO, FL_OTA_HI) || FL_IN(off, n, SETTINGS_AT, SETTINGS_AT + 0x1000u) || \
+#define SMP_DIR_AT (SLOTS_AT + NBLOB * SLOT_SECT * 0x1000u)   /* (NOTTURNO) the sampler (obv_sampler.h): 0xB9000 its directory */
+#define SMP_AT (SMP_DIR_AT + 0x1000u)           /* .. 0xDFFFF: 38 sectors of sound, up to the loader's staging area */
+#define FL_RANGE_OK(off, n) (FL_IN(off, n, SMP_DIR_AT, FL_OTA_LO) || FL_IN(off, n, FL_OTA_LO, FL_OTA_HI) || FL_IN(off, n, SETTINGS_AT, SETTINGS_AT + 0x1000u) || \
                              FL_IN(off, n, BLOBS_AT, BLOBS_AT + NBLOB * 0x1000u) || FL_IN(off, n, PSECT_AT, PSECT_AT + NPSECT * 0x1000u) || \
                              FL_IN(off, n, SLOTS_AT, SLOTS_AT + NBLOB * SLOT_SECT * 0x1000u))
 #endif
@@ -326,11 +328,19 @@ static int slot_load(uint32_t i, void *a, uint32_t na, void *b, uint32_t nb)
         return -1;
     return crc32_more(crc32_more(0, a, na), b, nb) == h[3] ? 0 : -1;
 }
+/* (NOTTURNO) a third piece in the slot's last 256 bytes: the sampler's track (its own magic; a slot saved before has none).
+ * slot_save writes it with the rest */
+#define SLOT_X_AT (SLOT_SECT * 0x1000u - 256u)
+static int slot_x_load(uint32_t i, void *p, uint32_t n)
+{
+    return flash_ok && i < NBLOB && n <= 256u ? st_read(SLOTS_AT + i * SLOT_SECT * 0x1000u + SLOT_X_AT, p, n) : -1;
+}
+static const void *slot_x; static uint32_t slot_x_n;   /* what the next slot_save puts there */
 static int slot_save(uint32_t i, const void *a, uint32_t na, const void *b, uint32_t nb)   /* a, b in RAM */
 {
     uint32_t h[4] = {SLOT_MAGIC, na, nb, 0}, at = SLOTS_AT + i * SLOT_SECT * 0x1000u, k, took;
     int rc;
-    if (!flash_ok || i >= NBLOB || na + nb > SLOT_MAX)
+    if (!flash_ok || i >= NBLOB || na + nb > SLOT_MAX || na + nb + sizeof h > SLOT_X_AT)
         return -1;
     h[3] = crc32_more(crc32_more(0, a, na), b, nb);
     for (k = 0; k < SLOT_SECT; k++) {
@@ -339,6 +349,8 @@ static int slot_save(uint32_t i, const void *a, uint32_t na, const void *b, uint
             return rc;
     }
     if ((rc = fl_write(at + sizeof h, a, na)) != 0 || (rc = fl_write(at + sizeof h + na, b, nb)) != 0)
+        return rc;
+    if (slot_x && (rc = fl_write(at + SLOT_X_AT, slot_x, slot_x_n)) != 0)
         return rc;
     return fl_write(at, (const uint8_t *)h, sizeof h);   /* the header last: a cut save stays invalid */
 }

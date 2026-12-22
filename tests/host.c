@@ -185,6 +185,9 @@ static int slot_load(uint32_t i, void *a, uint32_t na, void *b, uint32_t nb)
     memcpy(b, host_slot[i] + 16 + na, nb);
     return 0;
 }
+#define SLOT_X_AT (SLOT_SECT * 4096u - 256u)
+static int slot_x_load(uint32_t i, void *p, uint32_t n) { if (i >= NBLOB || !host_slot[i][0]) return -1; memcpy(p, host_slot[i] + SLOT_X_AT, n); return 0; }
+static const void *slot_x; static uint32_t slot_x_n;
 static int slot_save(uint32_t i, const void *a, uint32_t na, const void *b, uint32_t nb)
 {
     if (getenv("OBV_SAVE_LOG")) fprintf(stderr, "SAVE SLOT %u\n", (unsigned)fm1_ms);   /* (tests/quiet_save_test.py) */
@@ -192,6 +195,7 @@ static int slot_save(uint32_t i, const void *a, uint32_t na, const void *b, uint
     host_slot[i][0] = 1; memcpy(host_slot[i] + 4, &na, 4); memcpy(host_slot[i] + 8, &nb, 4);
     memcpy(host_slot[i] + 16, a, na);
     memcpy(host_slot[i] + 16 + na, b, nb);
+    if (slot_x) memcpy(host_slot[i] + SLOT_X_AT, slot_x, slot_x_n);
     printf("%6u ms  pattern slot %u saved (%u + %u B)\n", fm1_ms, i, na, nb);
     return 0;
 }
@@ -242,7 +246,10 @@ typedef struct { uint32_t t, keys; int btn; uint8_t st, d1, d2; int8_t enc, encn
  * P hit at velocity V, V 0 = let go), "T fader F V" (0..127), "T wheel W RAW" (0 pitch, 1 mod; raw ADC 0..1023),
  * "T xkey K V" (keybed key K 0..36 at V, 0 = let go: the outer keys 0..4, 32..36), "T dump" (pads and state);
  * any build: "T shot" (the screen at T -> OUT-T.ppm) */
-enum { HS_NONE, HS_VEL, HS_PAD, HS_FADER, HS_WHEEL, HS_XKEY, HS_DUMP, HS_SHOT, HS_CHECK, HS_VOICES, HS_STEPS };
+enum { HS_NONE, HS_VEL, HS_PAD, HS_FADER, HS_WHEEL, HS_XKEY, HS_DUMP, HS_SHOT, HS_CHECK, HS_VOICES, HS_STEPS, HS_SX };
+static char *host_sx_line[8192]; static uint32_t host_sx_lines;   /* "T sx HEX..": a SysEx frame (without F0, F7) to the app */
+static void host_sx_put(const char *hex);
+static int host_sx_busy(void);
 /* any build: "T voices" prints the voices still gated, the held keys, sustain and HOLD (tests/fuzz_notes.py); "T steps"
  * every track's set steps with their gates (tests/rec_track_test.py) */
 static const host_ev_t SCRIPT0[] = {
@@ -262,7 +269,7 @@ static const uint32_t SHOT[] = {1000, 3000};
 static void read_script(const char *path)
 {
     static host_ev_t ev[65536];
-    char line[256], what[16];
+    static char line[4096]; char what[16];
     FILE *f = fopen(path, "r");
     uint32_t n = 0;
     if (!f) { perror(path); exit(1); }
@@ -287,6 +294,7 @@ static void read_script(const char *path)
         else if (!strcmp(what, "shot")) e.smk = HS_SHOT;
         else if (!strcmp(what, "voices")) e.smk = HS_VOICES;
         else if (!strcmp(what, "steps")) e.smk = HS_STEPS;   /* (any board: the screen now -> OUT-<ms>.ppm) */
+        else if (!strcmp(what, "sx") && host_sx_lines < 8192u) { char *h = strstr(line, "sx"); e.smk = HS_SX; e.sb = (uint16_t)host_sx_lines; host_sx_line[host_sx_lines++] = strdup(h + 2); }
         else if (!strcmp(what, "midi")) { sscanf(line, "%*u %*s %i %u %u", (int *)&a, &b, &c); e.st = (uint8_t)a; e.d1 = (uint8_t)b; e.d2 = (uint8_t)c; }
         else continue;
         ev[n++] = e;
@@ -369,12 +377,15 @@ static void platform_poll(void)                 /* one call = one millisecond */
     fm1_in.frames++;                            /* (the SMK scans ~625 frames a second; enough for "settled") */
 #endif
     while (step < script_n && script[step].t <= fm1_ms) {
+        if (script[step].smk == HS_SX && host_sx_busy()) break;   /* (one frame at a time, as the USB) */
         if (script[step].smk == HS_SHOT) {
             write_ppm(fm1_ms);
         } else if (script[step].smk == HS_VOICES) {
             host_voices();
         } else if (script[step].smk == HS_STEPS) {
             host_steps();
+        } else if (script[step].smk == HS_SX) {
+            host_sx_put(host_sx_line[script[step].sb]);
         } else if (script[step].smk) {
 #if BOARD_SMK37
             static uint32_t vel = 100;

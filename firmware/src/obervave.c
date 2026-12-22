@@ -425,6 +425,7 @@ static void mix_apply(void)
         ctl_mix_rev[t] = (uint8_t)(set.mix_rev[t] > 127u ? 127u : set.mix_rev[t]);
         ctl_mix_drv[t] = (uint8_t)(set.mix_drv[t] > 127u ? 127u : set.mix_drv[t]);
     }
+    ctl_smp_off = solo != 0u;                   /* (another track soloed: the sampler is silent) */
     ctl_mix_off = solo ? ~solo & ((1u << NTRK) - 1u) : set.mix_mute & ((1u << NTRK) - 1u);
     ctl_dv_type = set.dv_type; ctl_dv_amt = set.dv_amt; ctl_dv_tone = set.dv_tone; ctl_dv_mix = set.dv_mix;   /* (VIBE) */
     /* MASTER to the sound at once (#19, dmochen: VOLUME, DJ FILTER, DRIVE, COMP did nothing – they reached it only with
@@ -581,6 +582,14 @@ static int pat_from_v1(uint32_t n, pattern_t *p)
     return 0;
 }
 
+static void smt_fetch(uint32_t n, smptrk_t *t)  /* (NOTTURNO) pattern n's sampler track */
+{
+    n %= NPAT;
+    if (pend_slot == n + 1u) { if (t != &smt_old) *t = smt_old; return; }
+    t->magic = 0;
+    if (slot_x_load(n, t, sizeof *t)) t->magic = 0;
+    smt_fix(t);
+}
 static void pat_fetch(uint32_t n, pattern_t *p)   /* pattern n: its slot, else 1.5's, else empty (its sounds stay in psnd[]) */
 {
     n %= NPAT;
@@ -597,7 +606,7 @@ static void load_pattern(uint32_t n)            /* stopped: pattern n with its s
     uint32_t t;
     n %= NPAT;
     ctl_panic = 1;                              /* (what the old one held lets go) */
-    pat_fetch(n, &pat);
+    pat_fetch(n, &pat); smt_fetch(n, &smt);
     set.pat = (uint8_t)n;
     if (psnd[n].magic == PSN2_MAGIC) {
         patch_t nx[NTRK];
@@ -852,7 +861,7 @@ static void cc_map_init(void)
 
 static void set_param_in(patch_t *d, uint32_t p, int32_t v)
 {
-    v = clampi(v, 0, PDEF[p].max);
+    v = clampi(v, 0, p == P_FMORPH && d->v[P_MODE] == M_DRUM ? (int32_t)NKIT - 1 : PDEF[p].max);
     if (d->v[p] == v) return;
     d->v[p] = (uint8_t)v;
     trk_edited[(uint32_t)(d - live_p) % NTRK] = 1;
@@ -954,7 +963,9 @@ static void param_value(char *s, uint32_t p, uint32_t v)   /* <= 7 characters */
     case K_DIV: scat(s, DIV_NAME[v % NDIV]); break;
     case K_DDIV: scat(s, DDIV_NAME[v % NDDIV]); break;
     case K_CHOMODE: scat(s, CHOMODE_NAME[v & 1u]); break;
-    case K_MORPH:                               /* LP64 .. NOTCH .. HP63; (ITALO) TRAVEL: the high-pass's corner */
+    case K_MORPH:
+        if (ed_patch(P_FMORPH)->v[P_MODE] == M_DRUM) { uint32_t i; const char *n = KIT_NAME[v < NKIT ? v : NKIT - 1u]; for (i = 0; i < 7u && n[i]; i++) s[i] = n[i]; s[i] = 0; break; }   /* (NOTTURNO) */
+                               /* LP64 .. NOTCH .. HP63; (ITALO) TRAVEL: the high-pass's corner */
         if (ed_patch(P_FMORPH)->v[P_FTYPE] == F_TRAVEL) {
             uint32_t hz = CUT_HZ[(v * 30962u >> 15) % 137u];
             if (!v) scat(s, "HP OFF");
@@ -1215,7 +1226,7 @@ static void draw_page(void)
         } else if (seq_shown()) {
             seq_knob(&k[i], i);
         } else if (p >= 0) {
-            k[i].label = PDEF[p].name;
+            k[i].label = p == P_FMORPH && ed_patch(P_FMORPH)->v[P_MODE] == M_DRUM ? "KIT" : PDEF[p].name;
             k[i].v = ed_patch((uint32_t)p)->v[p];
             k[i].max = PDEF[p].max;
             k[i].bip = PDEF[p].kind == K_BIP || PDEF[p].kind == K_SEMI || PDEF[p].kind == K_MORPH;
@@ -1625,7 +1636,7 @@ static void pat_go_x(uint32_t n, uint32_t sure)
     if (n == set.pat && !sure) { say("STAYS"); return; }
     if (!sure && !leave_ok(n)) return;
     if (!ctl_seq_run) { pat_switch(n); return; }
-    pat_fetch(n, &pat_q);
+    pat_fetch(n, &pat_q); smt_fetch(n, &smt_q);
     ctl_pat_keep = 0;                           /* (pat_old is MEMORY's: a save waiting for the stop) */
     snd_target(n, snd_q); ctl_snd_swap = 1;
     mx_prepare(n); ctl_mx_swap = 1;
@@ -1646,7 +1657,7 @@ static void pat_save_to(uint32_t n)
     n %= NPAT;
     if (pend_slot && pend_slot != n + 1u) { say("STOP ONCE: A SAVE WAITS"); return; }
     if (pat_queue) { say("ONE MOMENT"); return; }
-    pat_old = pat;
+    pat_old = pat; smt_old = smt;
     pat_old.magic = PAT_MAGIC;
     {
         psnd_t *s = &psnd[n];
@@ -1689,12 +1700,12 @@ static void mem_do(void)
     case MA_COPY:
         if (n == set.pat) {                     /* (this one: as it is now, changes and all) */
             uint32_t t;
-            clip_pat = pat;
+            clip_pat = pat; smt_clip = smt;
             clip_snd.magic = PSN2_MAGIC;
             for (t = 0; t < NTRK; t++) { clip_snd.p[t] = live_p[t]; clip_snd.prog[t] = (uint8_t)trk_prog[t]; clip_snd.edited[t] = (uint8_t)trk_edited[t]; }
             mx_from_set(&clip_snd.mx);
         } else if (!used) { say("EMPTY: NOTHING TO COPY"); break; }
-        else { pat_fetch(n, &clip_pat); clip_snd = psnd[n]; }
+        else { pat_fetch(n, &clip_pat); smt_fetch(n, &smt_clip); clip_snd = psnd[n]; }
         clip_ok = 1;
         scat(msg, "COPIED "); fmt_u(msg + slen(msg), n + 1u); scat(msg, ": PASTE IT");
         say(msg);
@@ -1703,14 +1714,14 @@ static void mem_do(void)
         if (!clip_ok) { say("COPY ONE FIRST"); break; }
         if (pat_queue) { say("ONE MOMENT"); break; }
         if (!mem_ask(work_dirty(), "REPLACES THE CHANGES? " NM_SAVE " AGAIN")) break;
-        work_put(&clip_pat, &clip_snd);
+        work_put(&clip_pat, &clip_snd); smt = smt_clip;
         say("PASTED: SAVE KEEPS IT");
         break;
     case MA_INIT:
         if (pat_queue) { say("ONE MOMENT"); break; }
         if (!mem_ask(1, "ALL EMPTY? " NM_SAVE " AGAIN")) break;
         pat_init(&pat_q);
-        { psnd_t s; snd_init(&s); work_put(&pat_q, &s); }
+        { psnd_t s; snd_init(&s); work_put(&pat_q, &s); smt_init(&smt); }
         say("NEW: SAVE KEEPS IT");
         break;
     default: {                                  /* SOUND: the track's sound into a program (the 99 of the PRESETS) */
@@ -2164,6 +2175,7 @@ static void draw_seq_knobs(void)
 static uint32_t dirty_hdr = 1, dirty_page = 1, dirty_tags = 1, dirty_steps = 1;
 static uint32_t keys_prev, idle_ok;
 static volatile uint32_t clk_n, clk_t0, clk_last, ext_clk;   /* (midi_rt, in TIMER5)*/
+static uint32_t rm_keys, rm_slot;               /* (NOTTURNO) 1: the keys play the sampler (obv_remote.h), its slot */
 static uint8_t held_key[27], key_step[27], held_part[27];   /* held_part: the track the key's note began on */
 static int notes_shown(void) { return seq_shown() || rec; }   /* the only screens a note changes */
 
@@ -2220,6 +2232,11 @@ static void keys_in(uint32_t notes_only)
                 say("ERASED");
             } else if (key_step[k] == 1u) seq_key_down(k);
             else if (key_step[k] == 3u) { glo_key(k); layer_used = 1; }
+            else if (rm_keys) {             /* (NOTTURNO) the keys on the sampler: its chosen sound, pitched from C4 */
+                key_step[k] = 4u;
+                smp_ask(rm_slot, KEY_VEL(k), clampi((int32_t)held_key[k] - 60, -36, 36), 0);
+                continue;
+            }
             else {
                 midi_send(0x90u | MIDI_OUT_CH, held_key[k], KEY_VEL(k));
                 held_part[k] = (uint8_t)(seq_trk % NTRK);
@@ -2356,6 +2373,7 @@ static void trk_select(uint32_t t)
 {
     static char msg[32];                        /* ("TRACK B OFF: K5 = ON" is 20 and its 0: it wrote one past a [20]) */
     t %= NTRK;
+    rm_keys = 0;
     if (t != seq_trk) { seq_trk = t; step_held = -1; audition_off(); entry_reset(); }
     msg[0] = 0; scat(msg, "TRACK "); msg[6] = TRK_L[t]; msg[7] = 0;
     if (!pat.trk[t].len) scat(msg, is_seq_page(page) && seq_view == SV_TRACKS ? " OFF: " NM_K3 " = ON" : " OFF: " NM_K1 " = ON");
@@ -2484,6 +2502,8 @@ static uint32_t st_now(void) { return 0; }
 #define ST_US(t0) ((void)(t0), 0u)
 #endif
 
+#include "obv_remote.h"                        /* (NOTTURNO) the iPhone app */
+
 static void app_main(void)
 {
     uint32_t k, i, t_led = 0, t_scope = 0, t_page = 0, t_hdr = 0, leds_q = 1;
@@ -2493,6 +2513,7 @@ static void app_main(void)
     smk_pad_events = 1;                         /* the pads are OberVave's step pads (obv_smk.h), not notes */
 #endif
     engine_init();
+    smp_init(); smt_init(&smt); smt_init(&smt_q);   /* (NOTTURNO) */
     cc_map_init();
     {
         uint32_t n;
@@ -2582,6 +2603,7 @@ static void app_main(void)
         uint32_t rel, b, lit = 0, base = (uint32_t)(KEY0 + 12 * set.oct), np = page;
         int32_t e;
         {   static uint32_t lt; uint32_t now = st_now(), d = ST_US(lt); if (lt && d > st_loop_us) st_loop_us = d; lt = now; (void)now; }
+        remote_poll();
         stats_poll();
         if (mirror_poll()) {                    /* FM-1 Mirror opened (or rows were lost): everything drawn again */
             lcd_fill(0, 0, 240, 240, C_PANEL);
@@ -2873,7 +2895,7 @@ static void app_main(void)
                 seq_turn(k, e);
                 dirty_steps = 1;
             } else if (p >= 0) {
-                int32_t step = PDEF[p].max >= 100 ? 2 : 1;
+                int32_t step = PDEF[p].max >= 100 && !(p == P_FMORPH && ed_patch(P_FMORPH)->v[P_MODE] == M_DRUM) ? 2 : 1;   /* (the KIT: one a detent) */
                 set_param((uint32_t)p, (int32_t)ed_patch((uint32_t)p)->v[p] + e * step);
                 auto_rec((uint32_t)p);
                 if (p == P_MODE || p == P_FTYPE || p == P_ARP_MODE || p >= P_CHO_RATE) dirty_tags = 1;
@@ -3124,7 +3146,9 @@ static void app_main(void)
                                                  * erase stalls the sound) */
             static char msg[20];
             uint32_t n = pend_slot - 1u;
-            int bad = slot_save(n, &pat_old, sizeof pat_old, &psnd[n], sizeof psnd[n]);
+            int bad;
+            slot_x = &smt_old; slot_x_n = sizeof smt_old;
+            bad = slot_save(n, &pat_old, sizeof pat_old, &psnd[n], sizeof psnd[n]);
             pend_slot = 0;
             if (bad) { msg[0] = 0; scat(msg, "SAVE FAILED "); fmt_u(msg + slen(msg), n + 1u); say(msg); }
             dirty_page = dirty_steps = dirty_hdr = 1;
@@ -3158,5 +3182,14 @@ static void host_steps(void)                    /* (tests/host.c "steps"): every
         }
         printf("\n");
     }
+}
+#endif
+#if defined(OBV_HOST) && !defined(OBV_WASM)
+static int host_sx_busy(void) { return host_sx_n != 0; }
+static void host_sx_put(const char *hex)
+{
+    unsigned v; int k;
+    host_sx_n = 0;
+    while (host_sx_n < sizeof host_sx && sscanf(hex, "%2x%n", &v, &k) == 1) { host_sx[host_sx_n++] = (uint8_t)v; hex += k; }
 }
 #endif

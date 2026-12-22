@@ -34,6 +34,8 @@ $CC -Ifirmware/src -Ifirmware/gen -o "$OUT/filter_quality" tests/filter_quality.
 run "(NOTTURNO) filters: clean and exact at bass cutoffs" "$OUT/filter_quality"
 $CC -Ifirmware/src -Ifirmware/gen -o "$OUT/osc_alias" tests/osc_alias.c -lm
 run "(NOTTURNO) oscillators: saw, pulse, sync aliases" "$OUT/osc_alias"
+run "(NOTTURNO) the iPhone app's protocol, the sampler, its track, the ten kits" python3 tests/remote_test.py
+run "(NOTTURNO) the same protocol, random and cut frames under ASan + UBSan" python3 tests/remote_test.py --fuzz 3
 
 $CC -DBOARD_SMK37=1 -Ifirmware/hal -o "$OUT/smk_flash_test" tests/smk_flash_test.c
 run "SMK-37 flash map: settings, patterns, owner tag in the store; never the head, BTIF/USRTRIM, USR, key_mac" "$OUT/smk_flash_test"

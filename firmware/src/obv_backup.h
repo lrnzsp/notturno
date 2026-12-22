@@ -28,6 +28,9 @@ static const bk_region_t BK_REG[] = {
     {PSECT_AT, NPSECT},
     {BLOBS_AT, NBLOB},
     {SLOTS_AT, NBLOB * SLOT_SECT},
+#if !BOARD_SMK37
+    {SMP_DIR_AT, 39u},                          /* (NOTTURNO) the sampler: its directory and sounds, up to 0xDFFFF */
+#endif
 };
 #define BK_NREG (sizeof BK_REG / sizeof BK_REG[0])
 

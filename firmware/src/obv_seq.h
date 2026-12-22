@@ -342,15 +342,30 @@ static void ck_tick(uint32_t q, uint32_t beat, uint32_t run)   /* per block; bea
     }
 }
 
+/* (NOTTURNO) the sampler's track: sixteenths counted from the beat itself, so it can never drift from it; swung as track D
+ * (the kit). at: where this block is in the beat, beat: the beat's number since the start */
+static uint32_t smt_b0, smt_last = 0xFFFFFFFFu;  /* the beat its bar 1 began on; the step last played */
+static volatile uint32_t ui_smt_pos, ui_smt_frac;
+static void smt_tick(uint32_t at, uint32_t beat, uint32_t q)
+{
+    uint32_t h = q / 2u, e = at >= h, r = at - (e ? h : 0u), sw = h * (uint32_t)clampi(pat.trk[3].swing, 50, 75) / 100u, o = r >= sw;
+    uint32_t s = ((beat - smt_b0) * 4u + e * 2u + o) % (smt.len ? smt.len : SMP_STEPS);
+    ui_smt_frac = o ? (r - sw) * 127u / (h - sw) : r * 127u / sw;
+    ui_smt_pos = s;
+    if (s == smt_last) return;
+    smt_last = s;
+    if (smt.st[s % SMP_STEPS] && !smt.mute) smp_hit(smt.st[s % SMP_STEPS] - 1u, 112, 0);
+}
+
 static void seq_tick(void)
 {
-    uint32_t t, q;
+    uint32_t t, q, at;
     if (!ctl_seq_run) {
         seq_q = 0;
         if (ctl_ext_lock == 2u) ctl_ext_lock = 0;   /* (our own lock: the next start finds its place anew) */
         if (seq_was && ck_on()) ck_put(0xFCu);
         ck_tick(quarter_len(), 0, 0);
-        if (seq_was) { for (t = 0; t < NTRK; t++) seq_release_t(t); seq_was = 0; }
+        if (seq_was) { for (t = 0; t < NTRK; t++) seq_release_t(t); seq_was = 0; smp_stop(SMP_N); }
         seq_take_requests();                    /* (stopped: a pad switches its track at once) */
         return;
     }
@@ -360,6 +375,7 @@ static void seq_tick(void)
         for (t = 0; t < NTRK; t++) seq_from_top(t);
         seq_beat_cnt = 0;
         seq_beat_n = 0;
+        smt_b0 = 0; smt_last = 0xFFFFFFFFu;
         count_left = ctl_count ? 4u : 0u;
         seq_was = 1;
         if (!ctl_count && ck_on()) ck_put(0xFAu);
@@ -382,6 +398,7 @@ static void seq_tick(void)
                 /* the next pattern (2 = being swapped in: the main loop leaves pat_q alone): the tracks from the top */
                 if (ctl_pat_keep) pat_old = pat;
                 pat = pat_q;
+                smt = smt_q; smt_b0 = seq_beat_n; smt_last = 0xFFFFFFFFu;   /* (NOTTURNO: the sampler's steps with it) */
                 if (ctl_snd_swap) { for (t = 0; t < NTRK; t++) { snd_old[t] = live_p[t]; live_p[t] = snd_q[t]; } ctl_snd_swap = 0; ui_snd_swapped = 1; }
                 mx_swap_in();                   /* (its mixer, drive and master on the same downbeat) */
                 RING_PUBLISH();
@@ -401,10 +418,12 @@ static void seq_tick(void)
         ck_tick(q, 1, 1);
     } else
         ck_tick(q, 0, 1);
+    at = seq_beat_cnt;
     seq_beat_cnt += CTL;
     if (seq_beat_cnt >= q)                      /* the next beat: what is over keeps going (a DAW's quarter is any length) */
         seq_beat_cnt = seq_beat_cnt - q < CTL ? seq_beat_cnt - q : 0u;
     if (ctl_count) return;                      /* counting in: no steps yet */
+    smt_tick(at, seq_beat_n - 1u, q);
     for (t = 0; t < NTRK; t++) {
         seqrun_t *r = &sr[t];
         const seqtrk_t *k = &pat.trk[t];

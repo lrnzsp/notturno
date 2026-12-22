@@ -16,6 +16,7 @@
 #define PSECT_AT 0x00097000u
 #define NPSECT 2u
 #define SLOTS_AT 0x00099000u
+#define SMP_DIR_AT 0x000B9000u
 #define SLOT_SECT 4u
 
 static uint8_t FL[0x100000];
@@ -52,11 +53,12 @@ int main(void)
     /* HELLO */
     n = req(q, 0);
     w = bk_handle(q, n, &rb);
-    CHECK(w > 10 && bk_out[0] == 0xF0 && bk_out[w - 1] == 0xF7 && bk_out[4] == 0 && bk_out[5] == 1 && bk_out[6] == 0 && bk_out[7] == 4);
+    CHECK(w > 10 && bk_out[0] == 0xF0 && bk_out[w - 1] == 0xF7 && bk_out[4] == 0 && bk_out[5] == 1 && bk_out[6] == 0 && bk_out[7] == 5);
     CHECK(bk_addr(bk_out + 8) == SETTINGS_AT && bk_out[11] == 1);
     CHECK(bk_addr(bk_out + 12) == PSECT_AT && bk_out[15] == 2);
     CHECK(bk_addr(bk_out + 20) == SLOTS_AT && bk_out[23] == 32);
-    CHECK(!strcmp((const char *)bk_out + 24, "3.5-test"));
+    CHECK(bk_addr(bk_out + 24) == SMP_DIR_AT && bk_out[27] == 39);   /* (NOTTURNO) the sampler */
+    CHECK(!strcmp((const char *)bk_out + 28, "3.5-test"));
     for (i = 1; i + 1 < w; i++) CHECK(bk_out[i] < 0x80);
 
     /* READ 256 from the programs, unpacked = the flash */
