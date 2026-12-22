@@ -36,6 +36,7 @@ import Foundation
     func chiedi(_ c: Cmd, _ d: [UInt8] = [], attesa t: Double = 0.4, prove: Int = 3) async -> [UInt8]? {
         domande[c, default: 0] += 1
         for _ in 0..<prove {
+            while attesa != nil { try? await Task.sleep(for: .milliseconds(1)) }   // (la prova stessa fa domande, oltre al giro dell'app)
             n += 1; let id = n
             let r = await withCheckedContinuation { (k: CheckedContinuation<[UInt8]?, Never>) in
                 attesa = (c, id, k); manda(c, d)
