@@ -50,7 +50,7 @@ static cpu_meter_t cpu_m;                     /* the GLOBAL page: the slowest ha
  * 5 page draw max us, 6 scene draw max us, 7 main loop pass max us (all since the last ask), 8 free stack bytes
  * (core 0, never touched), 9 voices sounding, 10 seconds up, 11 page */
 static volatile uint32_t st_rsum, st_rn;        /* the audio halves' render time, summed in the ISR */
-static uint32_t st_page_us, st_scene_us, st_loop_us, st_inj, st_inj_rel, st_inj_t;
+static uint32_t st_page_us, st_scene_us, st_loop_us, st_inj, st_inj_rel, st_inj_t __attribute__((unused));
 
 static void app_audio(int32_t *out, uint32_t n)
 {

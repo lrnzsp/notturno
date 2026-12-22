@@ -30,6 +30,11 @@ run "recording: a note held through a K3 track change ends on the track it began
 run "the whole panel fuzzed under ASan + UBSan (both boards): no memory error, no overflow" python3 tests/fuzz_ui.py --n 12 --seed 11
 run "hanging notes, fuzzed: 150 random bursts of keys, MIDI, programs, modes, tracks, layers, PLAY / REC" python3 tests/fuzz_notes.py --n 150 --seed 7 --transport
 
+$CC -Ifirmware/src -Ifirmware/gen -o "$OUT/filter_quality" tests/filter_quality.c -lm
+run "(NOTTURNO) filters: clean and exact at bass cutoffs" "$OUT/filter_quality"
+$CC -Ifirmware/src -Ifirmware/gen -o "$OUT/osc_alias" tests/osc_alias.c -lm
+run "(NOTTURNO) oscillators: saw, pulse, sync aliases" "$OUT/osc_alias"
+
 $CC -DBOARD_SMK37=1 -Ifirmware/hal -o "$OUT/smk_flash_test" tests/smk_flash_test.c
 run "SMK-37 flash map: settings, patterns, owner tag in the store; never the head, BTIF/USRTRIM, USR, key_mac" "$OUT/smk_flash_test"
 $CC -o "$OUT/smk_wheel_test" tests/smk_wheel_test.c

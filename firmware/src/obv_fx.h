@@ -322,8 +322,8 @@ static void master_process(int32_t *out, uint32_t n)
         for (i = b; i < b + CTL && i < n; i++) {
             int32_t l = out[2u * i], r = out[2u * i + 1u], g = g0 + (((g1 - g0) * (int32_t)(i - b)) >> 4);
             uint32_t al, ar;
-            if (mode && !(l | r) && (uint32_t)(m_fl.ic1 + 8) < 16u && (uint32_t)(m_fl.ic2 + 8) < 16u
-                && (uint32_t)(m_fr.ic1 + 8) < 16u && (uint32_t)(m_fr.ic2 + 8) < 16u)
+            if (mode && !(l | r) && (uint32_t)(m_fl.ic1 + (8 << FQ)) < (16u << FQ) && (uint32_t)(m_fl.ic2 + (8 << FQ)) < (16u << FQ)
+                && (uint32_t)(m_fr.ic1 + (8 << FQ)) < (16u << FQ) && (uint32_t)(m_fr.ic2 + (8 << FQ)) < (16u << FQ))
                 m_fl.ic1 = m_fl.ic2 = m_fr.ic1 = m_fr.ic2 = 0;   /* (silence stays silence: no rounding hum of the states) */
             else if (mode) {                    /* (at half the level: the filter's band-pass state stays linear) */
                 int32_t lp, bp, hp;

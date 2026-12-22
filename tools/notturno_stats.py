@@ -34,9 +34,11 @@ def ports():
 def stats(i, o, quiet=False):
     for _ in i.iter_pending():
         pass
-    o.send(mido.Message("sysex", data=[0x7D, 0x4E, 0x54, 0]))
-    end = time.monotonic() + 1.5
+    end, ask = time.monotonic() + 3.0, 0.0
     while time.monotonic() < end:
+        if time.monotonic() >= ask:             # (asked again: a question can be lost while the screen draws)
+            o.send(mido.Message("sysex", data=[0x7D, 0x4E, 0x54, 0]))
+            ask = time.monotonic() + 0.7
         for m in i.iter_pending():
             d = m.data if m.type == "sysex" else ()
             if len(d) == 40 and d[:4] == (0x7D, 0x4E, 0x54, 1):

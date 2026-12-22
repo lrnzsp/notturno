@@ -33,7 +33,43 @@ def main(path):
     # SVF g = tan(pi f / fs) at integer semitones 0..136 (8.2 Hz .. 19.9 kHz), Q12, f capped at 0.45 fs
     fc = [min(440.0 * 2 ** ((n - 69) / 12), 0.45 * FS) for n in range(137)]
     L += arr("SVF_G", "uint16_t", [int(round(4096 * math.tan(math.pi * f / FS))) for f in fc])
+    # (NOTTURNO) the same g in Q24, and the ladder's one-pole G = g / (1 + g) in Q24: at 35 Hz g is ~0.0025, which
+    # Q12 held as 10 (a quarter off) and a Q12 state could not follow (a dead band of ~1000)
+    L += arr("SVF_G24", "uint32_t", [int(round(2 ** 24 * math.tan(math.pi * f / FS))) for f in fc], 8)
+    L += arr("LAD_G24", "uint32_t", [int(round(2 ** 24 * (lambda g: g / (1 + g))(math.tan(math.pi * f / FS)))) for f in fc], 8)
     L += arr("CUT_HZ", "uint16_t", [int(round(f)) for f in fc])
+    # (NOTTURNO) the oscillators' band-limited step: the residual (integrated Kaiser-windowed sinc, beta 6, 12 taps, minus
+    # the unit step) at x = j - 6 + p / 64, Q15. The 2-point polyBLEP left aliases at -40 dB in the leads' octave, this
+    # -79 dB, the treble flat (tests/osc_alias.c)
+    BLN, BLP, OS = 12, 64, 512
+    xs = [(-BLN / 2) + (i + 0.5) / OS for i in range(BLN * OS)]
+    def kais(x):
+        def i0(z):
+            t, s, k = 1.0, 1.0, 1
+            while t > 1e-12 * s:
+                t *= (z / 2 / k) ** 2; s += t; k += 1
+            return s
+        r = 2 * x / BLN
+        w = i0(6 * math.sqrt(max(0.0, 1 - r * r))) / i0(6)
+        return w * (1.0 if x == 0 else math.sin(math.pi * x) / (math.pi * x))
+    ks = [kais(x) for x in xs]
+    tot = sum(ks)
+    cum, acc = [0.0], 0.0
+    for k in ks:
+        acc += k / tot
+        cum.append(acc)
+    def integ(x):                               # the smooth step at x (linear between the fine samples)
+        u = (x + BLN / 2) * OS
+        i = max(0, min(len(cum) - 2, int(u)))
+        return cum[i] + (cum[i + 1] - cum[i]) * (u - i)
+    rows = []
+    for p in range(BLP + 1):
+        for j in range(BLN):
+            x = j - BLN / 2 + p / BLP
+            step = 1.0 if (x > 0 if p == BLP else x >= 0) else 0.0   # (the last row is read on the way to t = 1: the
+            rows.append(int(round(32768 * (integ(x) - step))))       # step's left side at x = 0, as the rows before it)
+    L += [f"#define BL_N {BLN}u", f"#define BL_P {BLP}u"]
+    L += arr("BLEP_Q15", "int16_t", rows, BLN)
     # tanh(x / 32768 * 2) * 32767 for x = i * 256 (sloopdx's softclip)
     L += arr("TANH_Q15", "int16_t", [int(32767 * math.tanh(i / 256 * 2)) for i in range(257)])
     # envelope times 0.5 ms .. 10 s: attack aims at 1.3 and stops at 1.0 (t = 1.466 tau), decay / release

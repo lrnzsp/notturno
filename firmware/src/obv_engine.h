@@ -23,10 +23,10 @@ typedef struct {
     uint32_t noise;
     env_t fe, ae;
     svf_state_t f1;
-    svf_coef_t c1;
+    svf_coef_t c1, c10;                         /* (NOTTURNO) c10, lc0, c20: the last block's, the samples glide from them */
     union {                                     /* (ITALO) one or the other, never both: the RAM stays as it was */
-        struct { lad_state_t lad; lad_coef_t lc; };   /* the 24 dB ladder */
-        struct { svf_state_t f2; svf_coef_t c2; };    /* TRAVEL's high-pass */
+        struct { lad_state_t lad; lad_coef_t lc, lc0; };   /* the 24 dB ladder */
+        struct { svf_state_t f2; svf_coef_t c2, c20; };    /* TRAVEL's high-pass */
         struct { uint32_t mph[6]; int32_t te, ne, pe; uint8_t inst, choke; } dr;   /* a DRUM hit: the hat's six
                                                  * square phases, the tone's, the noise's and the pitch's decays (Q24) */
     };
@@ -45,6 +45,7 @@ typedef struct {
     uint8_t part;                               /* the track whose sound it is, 0..3 */
     uint8_t grp;                                /* a card of its sound's MONO / UNISON group */
     uint8_t drum;                               /* (ITALO) 1: a DRUM hit (its union holds the kit's numbers); 2: a PARA card */
+    uint8_t ft_was;                             /* (NOTTURNO) the filter type of the last block (0xFF: none: no glide) */
 } voice_t;
 
 /* four sounds, one per track (A's also sets the effects). The main loop writes, the ISR reads. */
@@ -313,6 +314,7 @@ static void drum_start(voice_t *v, uint32_t inst)   /* (ITALO) after voice_start
     v->dr.te = v->dr.ne = v->dr.pe = ENV_ONE;
     v->o1.ph = v->o2.ph = 0;                    /* (the body from its zero crossing: no click but the stick's) */
     v->f1.ic1 = v->f1.ic2 = 0;
+    v->ft_was = 0xFF;                           /* (the union now holds the hit: a filter after it starts afresh) */
     v->amp0 = v->amp1 = 0;
     v->pw1 = v->pw2 = 0;
     v->lfo_blk = 0;
@@ -979,14 +981,29 @@ static void voice_block(voice_t *v, uint32_t card)
         + ((lfo * g->lfo_fd * 97) >> 15) + ((lfo * g->wheel_q * 48) >> 15) + ((VINT_CUT8[card % NCARD] * vint) >> 7)
         + ((v->drift * vint) >> 7)              /* the vintage walk on the cutoff too: ~1/4 semitone at the default */
         + ((g->tv_val * g->tv_d * 24) >> 15);   /* (ITALO) the filter's own vibrato: up to +-12 semitones */
-    if (g->ftype == F_LP24) lad_coef(&v->lc, cut, g->lad_k);
-    else svf_coef(&v->c1, cut, g->reso_k);
+    /* (NOTTURNO) the coefficients of this block's end; the samples glide to them from the last block's (voice_render):
+     * a cutoff stepping every 16 samples left a grain on fast resonant sweeps (-33 dB), gliding -72 dB */
+    if (g->ftype == F_LP24) {
+        lad_coef_t n;
+        lad_coef(&n, cut, g->lad_k);
+        v->lc0 = v->ft_was == F_LP24 ? v->lc : n;
+        v->lc = n;
+    } else {
+        svf_coef_t n;
+        svf_coef(&n, cut, g->reso_k);
+        v->c10 = v->ft_was != F_LP24 && v->ft_was != 0xFFu ? v->c1 : n;
+        v->c1 = n;
+    }
     if (g->ftype == F_TRAVEL) {                 /* (ITALO) the high-pass slider: 8 Hz .. 8 kHz, never above the low-pass (as
                                                  * the original's two sliders, which cannot cross and leave silence) */
         int32_t hp8 = (g->morph_q * 30962) >> 7;
+        svf_coef_t n;
         if (hp8 > cut) hp8 = cut;
-        svf_coef(&v->c2, hp8, 5793);            /* k = sqrt 2: a plain 12 dB, the resonance stays on the low-pass */
+        svf_coef(&n, hp8, 5793);                /* k = sqrt 2: a plain 12 dB, the resonance stays on the low-pass */
+        v->c20 = v->ft_was == F_TRAVEL ? v->c2 : n;
+        v->c2 = n;
     }
+    v->ft_was = (uint8_t)g->ftype;
     /* amp */
     velg = 32767 - ((((127 - (int32_t)v->vel) * (int32_t)pv[P_VEL_AMP]) >> 7) * 258);
     trem = 32767 - (((32767 - lfo) * g->lfo_ad) >> 8);
@@ -998,17 +1015,46 @@ static void voice_block(voice_t *v, uint32_t card)
 }
 
 /* the filter of one sample (the input stage's output in, the filter's out) */
-static inline __attribute__((always_inline)) int32_t voice_filter(voice_t *v, uint32_t ft, int32_t mix, int32_t morph_q)
+#if CTL != 16
+#error "fglide_* step by >> 4: one block = 16 samples"
+#endif
+typedef struct { lad_coef_t lc, dl; svf_coef_t c1, d1, c2, d2; } fglide_t;   /* (NOTTURNO) a block's coefficients as they glide */
+static inline __attribute__((always_inline)) void fglide_start(fglide_t *f, const voice_t *v, uint32_t ft)
+{
+    if (ft == F_LP24) {
+        f->lc = v->lc0; f->lc.k = v->lc.k; f->lc.gin = v->lc.gin;
+        f->dl.G = (v->lc.G - f->lc.G) >> 4; f->dl.G2 = (v->lc.G2 - f->lc.G2) >> 4; f->dl.G3 = (v->lc.G3 - f->lc.G3) >> 4;
+        f->dl.G4 = (v->lc.G4 - f->lc.G4) >> 4; f->dl.inv = (v->lc.inv - f->lc.inv) >> 4;
+        return;
+    }
+    f->c1 = v->c10; f->c1.k = v->c1.k;
+    f->d1.a1 = (v->c1.a1 - f->c1.a1) >> 4; f->d1.a2 = (v->c1.a2 - f->c1.a2) >> 4; f->d1.a3 = (v->c1.a3 - f->c1.a3) >> 4;
+    if (ft == F_TRAVEL) {
+        f->c2 = v->c20; f->c2.k = v->c2.k;
+        f->d2.a1 = (v->c2.a1 - f->c2.a1) >> 4; f->d2.a2 = (v->c2.a2 - f->c2.a2) >> 4; f->d2.a3 = (v->c2.a3 - f->c2.a3) >> 4;
+    }
+}
+static inline __attribute__((always_inline)) void fglide_step(fglide_t *f, uint32_t ft)
+{
+    if (ft == F_LP24) {
+        f->lc.G += f->dl.G; f->lc.G2 += f->dl.G2; f->lc.G3 += f->dl.G3; f->lc.G4 += f->dl.G4; f->lc.inv += f->dl.inv;
+        return;
+    }
+    f->c1.a1 += f->d1.a1; f->c1.a2 += f->d1.a2; f->c1.a3 += f->d1.a3;
+    if (ft == F_TRAVEL) { f->c2.a1 += f->d2.a1; f->c2.a2 += f->d2.a2; f->c2.a3 += f->d2.a3; }
+}
+
+static inline __attribute__((always_inline)) int32_t voice_filter(voice_t *v, const fglide_t *f, uint32_t ft, int32_t mix, int32_t morph_q)
 {
     int32_t lp, bp, hp;
-    if (ft == F_LP24) return lad_step(&v->lc, &v->lad, mix);
-    svf_step(&v->c1, &v->f1, mix, &lp, &bp, &hp);
+    if (ft == F_LP24) return lad_step(&f->lc, &v->lad, mix);
+    svf_step(&f->c1, &v->f1, mix, &lp, &bp, &hp);
     switch (ft) {
     case F_HP12: return hp;
     case F_BP12: return bp;
     case F_NOTCH: return hp + lp;
     case F_SEM: return lp + (((hp - lp) * morph_q) >> 7);   /* the SEM's LP .. notch .. HP pot */
-    case F_TRAVEL: return svf_hp(&v->c2, &v->f2, lp);   /* (ITALO) low-pass, then high-pass */
+    case F_TRAVEL: return svf_hp(&f->c2, &v->f2, lp);   /* (ITALO) low-pass, then high-pass */
     default: return lp;
     }
 }
@@ -1024,7 +1070,9 @@ static void para_render(voice_t *v, int32_t *out)
     int32_t drv = g->drive_q12, morph_q = g->morph_q;
     int32_t hw1 = (ww1 & OSC_SAW ? -65536 : 0) + (ww1 & OSC_PLS ? -65536 : 0);
     int32_t hw2 = (ww2 & OSC_SAW ? -65536 : 0) + (ww2 & OSC_PLS ? -65536 : 0);
+    fglide_t fg = {{0}};                        /* (all set by fglide_start for the type in use; zeroed so the rest is not garbage) */
     for (k = 0; k < NPARA; k++) if (ps[k].lv0 || ps[k].lv1) act[na++] = &ps[k];   /* (only the sounding pairs) */
+    fglide_start(&fg, v, ft);
     for (i = 0; i < CTL; i++) {
         int32_t mix = 0, y, amp;
         for (k = 0; k < na; k++) {
@@ -1037,7 +1085,8 @@ static void para_render(voice_t *v, int32_t *out)
         if (ln) mix += ((int32_t)(xorshift(&v->noise) >> 16) - 32768) * ln;
         mix >>= 7;
         mix = sat_in(((mix >> 3) * drv) >> 9);
-        y = sat_knee(voice_filter(v, ft, mix, morph_q));
+        y = sat_knee(voice_filter(v, &fg, ft, mix, morph_q));
+        fglide_step(&fg, ft);
         amp = amp0 + ((da * (int32_t)i) >> 4);
         y = (y * amp) >> 16;
         out[2u * i] += (y * gl) >> 12;
@@ -1055,8 +1104,10 @@ static void voice_render(voice_t *v, int32_t *out)
     uint32_t ft = g->ftype, xq = g->xmod_q, sy = g->sync_on, ww1 = g->w1, ww2 = g->w2;
     int32_t hw1 = (ww1 & OSC_SAW ? -65536 : 0) + (ww1 & OSC_PLS ? -65536 : 0);
     int32_t hw2 = (ww2 & OSC_SAW ? -65536 : 0) + (ww2 & OSC_PLS ? -65536 : 0);
+    fglide_t fg = {{0}};                        /* (all set by fglide_start for the type in use; zeroed so the rest is not garbage) */
     if (v->drum == 1u) { drum_render(v, out); return; }   /* (ITALO) a hit, a PARA card: their own loops */
     if (v->drum == 2u) { para_render(v, out); return; }
+    fglide_start(&fg, v, ft);
     for (i = 0; i < CTL; i++) {
         int32_t s1, s2, mix, y, amp, rt = -1;
         uint32_t ie = inc1;
@@ -1075,7 +1126,8 @@ static void voice_render(voice_t *v, int32_t *out)
         if (ln) mix += ((int32_t)(xorshift(&v->noise) >> 16) - 32768) * ln;
         mix >>= 7;
         mix = sat_in(((mix >> 3) * drv) >> 9);  /* the input stage: DRIVE's gain, then a tanh (never a hard clip) */
-        y = sat_knee(voice_filter(v, ft, mix, morph_q));
+        y = sat_knee(voice_filter(v, &fg, ft, mix, morph_q));
+        fglide_step(&fg, ft);
         amp = amp0 + ((da * (int32_t)i) >> 4);
         y = (y * amp) >> 16;
         out[2u * i] += (y * gl) >> 12;
