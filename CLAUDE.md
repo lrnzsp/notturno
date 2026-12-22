@@ -10,6 +10,12 @@ GPL-3.0. Identity `FM-1_95N`. Name by the user ("OberVave": Ober... + M-VAVE).
 - `obv_sampler.h`: 8 slots, 22050 Hz mu-law, 2 s each, ~7 s in 0xB9000..0xDFFFF (FM-1 only), read over XIP; its own track
   (`smt`, 64 sixteenths, swung as track D), kept in the last 256 bytes of a pattern slot. Flash writes only when stopped and quiet.
 - `obv_remote.h`: the app's SysEx (F0 7D 'N' 'T' 0x10..), a request / a reply, STATE with hashes. New commands at the end.
+- The chip, 2026-12-22 (found only on the device, `tools/prova_app.py` = the check there): `st_paint` must never be inlined
+  (it painted over app_main's frame: a hang after the splash, build.py checks); `fl_plain_window_init` at boot, or XIP reads
+  of the data area come back "decrypted"; the platform holds ONE SysEx at a time, so the app's notes go through
+  `SX_FAST_HOOK` (usb.c) into their own queue. `notturno_stats.py crash` = the last crash's record.
+- Voices render sixteen samples at once (`osc_run_*`, `voice_out_*`), bit-identical to one at a time (tests/osc_block.c):
+  8 voices 4.0 -> 3.2-3.5 ms (SYNC BRASS 4.0), the pattern with an 8-note chord 5.0 -> 3.6 of 5.8 ms.
 - `ios/`: the app (SwiftUI, CoreMIDI). `Core/` is Foundation only. `ios/prove.sh` runs Core and Modello.swift against the
   firmware's host build, live (`OBV_LIVE=1`); `tests/remote_test.py [--fuzz N]` the protocol, the sound, the kits.
   Screens: `ios/costruisci-app.sh` on the Mac (simulator, `-vista SEQ|NOTE|DRUM|SMP|SUONA`).

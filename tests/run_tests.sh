@@ -34,6 +34,8 @@ $CC -Ifirmware/src -Ifirmware/gen -o "$OUT/filter_quality" tests/filter_quality.
 run "(NOTTURNO) filters: clean and exact at bass cutoffs" "$OUT/filter_quality"
 $CC -Ifirmware/src -Ifirmware/gen -o "$OUT/osc_alias" tests/osc_alias.c -lm
 run "(NOTTURNO) oscillators: saw, pulse, sync aliases" "$OUT/osc_alias"
+$CC -Ifirmware/src -Ifirmware/gen -o "$OUT/osc_block" tests/osc_block.c -lm
+run "(NOTTURNO) oscillators: sixteen samples at once = one at a time" "$OUT/osc_block"
 run "(NOTTURNO) the iPhone app's protocol, the sampler, its track, the ten kits" python3 tests/remote_test.py
 run "(NOTTURNO) the same protocol, random and cut frames under ASan + UBSan" python3 tests/remote_test.py --fuzz 3
 

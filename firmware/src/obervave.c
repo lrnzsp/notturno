@@ -23,6 +23,8 @@ static void midi_rt(uint32_t st);
 static void clk_tick(uint32_t now);
 #define APP_TICK_HOOK(t) clk_tick(t)            /* (platform.c's 10 kHz timer: the MIDI clock out leaves on time) */
 #endif
+static int rm_fast_in(const uint8_t *m, uint32_t n);
+#define SX_FAST_HOOK(m, n) rm_fast_in(m, n)     /* (NOTTURNO) usb.c: the iPhone's notes, a chord is several messages at once (obv_remote.h) */
 #define LCD_MIRROR 1                            /* (lcd.c: what is painted also goes to FM-1 Mirror – obv_mirror.h) */
 #include "platform.c"
 #ifndef OBV_RADIO
@@ -2357,6 +2359,7 @@ static void midi_in(uint32_t notes_only)
     }
 }
 
+static void rm_fast(void);
 static void app_idle(void)                      /* lcd.c while a strip goes out, ui_page between the knobs: the notes */
 {
     static uint32_t busy;
@@ -2364,6 +2367,7 @@ static void app_idle(void)                      /* lcd.c while a strip goes out,
     busy = 1;
     keys_in(1);
     midi_in(1);
+    rm_fast();
     busy = 0;
 }
 
@@ -2454,10 +2458,12 @@ static void trk_clear(void)
 #include "obv_backup.h"                        /* (3.5) the backup page: programs, patterns, settings to a file and back */
 #ifndef OBV_HOST
 #define ST_MARK 0x4E544B53u                     /* "NTKS": the main stack, painted below where it stood at boot */
-static void st_paint(void)
+/* Never inlined: `here` must lie below app_main's frame (15 KB of it). Inlined, it sat near the frame's top and the paint
+ * went over app_main's own variables: 2026-12-22, a hang right after the splash, by luck not before */
+static void __attribute__((noinline)) st_paint(void)
 {
     volatile uint32_t here;
-    uint32_t *p = (uint32_t *)(uintptr_t)_ustack_lo, *end = (uint32_t *)((uintptr_t)&here - 512u);
+    uint32_t *p = (uint32_t *)(uintptr_t)_ustack_lo, *end = (uint32_t *)((uintptr_t)&here - 256u);
     while (p < end) *p++ = ST_MARK;
 }
 static uint32_t st_stack_free(void)
@@ -2475,6 +2481,16 @@ static void stats_poll(void)
         return;
     if (p[3] == 2u && n == 5u && p[4] < 32u) {
         st_inj |= 1u << p[4]; st_inj_rel = 1u << p[4]; st_inj_t = fm1_ms;
+    } else if (p[3] == 3u) {                    /* (NOTTURNO) the last crash's record (.noinit: it outlives a restart) and why it started */
+        const uint32_t *c = (const uint32_t *)&fm1_crash;
+        uint8_t m[6 + 17 * 5];
+        uint32_t k, j, x;
+        m[0] = 0xF0; m[1] = 0x7D; m[2] = 'N'; m[3] = 'T'; m[4] = 4;
+        for (k = 0; k < 17u; k++) for (x = k < 16u ? c[k] : fm1_boot.p3_rst, j = 0; j < 5u; j++) m[5 + 5 * k + j] = x >> (7u * j) & 127u;
+        m[90] = 0xF7;
+        ota_frame_done();
+        if (usb.config) ota_wire_send(m, sizeof m);
+        return;
     } else if (p[3] == 0u) {
         static uint32_t sum0, n0;
         uint32_t v[12], k, s = st_rsum, c = st_rn, act = 0;
@@ -3191,5 +3207,9 @@ static void host_sx_put(const char *hex)
     unsigned v; int k;
     host_sx_n = 0;
     while (host_sx_n < sizeof host_sx && sscanf(hex, "%2x%n", &v, &k) == 1) { host_sx[host_sx_n++] = (uint8_t)v; hex += k; }
+    {   /* (as usb.c: the notes past the frame, into their queue) */
+        uint8_t m[16]; uint32_t i;
+        if (host_sx_n == 7u) { m[0] = 0xF0; for (i = 0; i < 7u; i++) m[1 + i] = host_sx[i]; m[8] = 0xF7; if (rm_fast_in(m, 9)) host_sx_n = 0; }
+    }
 }
 #endif

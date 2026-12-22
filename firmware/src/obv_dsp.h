@@ -136,6 +136,82 @@ static inline __attribute__((always_inline)) int32_t osc_step(osc_t *o, uint32_t
     return out;
 }
 
+/* (NOTTURNO) sixteen samples of an oscillator at once: osc_step's numbers to the bit (tests/osc_block.c), without its ring:
+ * the corrections go into a straight line, b[i] = the output of sample i, b[i + 6] = the sample itself, and the last
+ * BL_N samples of the line are the next block's first. Wraps are rare (a 440 Hz saw: one in 100 samples), so the loop is
+ * an add, a compare and a store. fm: OSC1's step a sample (X-MOD); rt_in: OSC2's resets (HARD SYNC, -1 = none);
+ * rt_out: where OSC1 wrapped; nv: the naive values, one sample late (X-MOD's source). 0 = not wanted */
+#define OSC_BLK 16u
+static inline __attribute__((always_inline)) void osc_ev_lin(int32_t *q, int32_t h, int32_t t)
+{
+    const int16_t *a, *b;
+    int32_t f;
+    uint32_t j;
+    if ((uint32_t)t > 32767u) t = t < 0 ? 0 : 32767;
+    a = BLEP_Q15 + (uint32_t)(t >> 9) * BL_N; b = a + BL_N; f = t & 511;
+    for (j = 0; j < BL_N; j++) {
+        int32_t r = a[j] + (((b[j] - a[j]) * f) >> 9);
+        q[j] += (int32_t)(((int64_t)h * r) >> 15);
+    }
+}
+static inline __attribute__((always_inline)) void osc_run_in(osc_t *o, int32_t *restrict b, uint32_t inc, uint32_t pw, uint32_t wave,
+                                                             const uint32_t *fm, const int32_t *rt_in, int32_t *rt_out, int32_t *nv)
+{
+    uint32_t i, j, ph = o->ph, d = inc >> 15;
+    int32_t hw = (wave & OSC_SAW ? -65536 : 0) + (wave & OSC_PLS ? -65536 : 0), cur = o->prev;
+    if (o->w == BL_N / 2u) for (i = 0; i < BL_N; i++) b[i] = o->q[i];   /* (as the last block left it) */
+    else for (i = 0, j = o->w + BL_N / 2u; i < BL_N; i++, j++) { if (j >= BL_N) j -= BL_N; b[i] = o->q[j]; }
+    for (; i < OSC_BLK + BL_N; i++) b[i] = 0;
+    if (!fm && !rt_in && !rt_out && !nv && inc < 1u << 28 && ph < 0u - (inc << 4) && (!(wave & OSC_PLS) || ph + pw < 0u - (inc << 4))) {
+        for (i = 0; i < OSC_BLK; i++) {         /* no wrap in this block (most of them, below 1 kHz): only the ramp */
+            ph += inc;
+            cur = osc_naive(ph, pw, wave);
+            b[i + BL_N / 2u] += cur;
+        }
+        goto done;
+    }
+    for (i = 0; i < OSC_BLK; i++) {
+        uint32_t old = ph;
+        if (nv) nv[i] = cur;
+        if (fm) { inc = fm[i]; d = inc >> 15; }
+        ph += inc;
+        if (rt_in && rt_in[i] >= 0 && d) {      /* as osc_step's reset */
+            uint32_t at = ph - d * (uint32_t)rt_in[i];
+            int32_t t;
+            ph = d * (uint32_t)rt_in[i];
+            cur = osc_naive(ph, pw, wave);
+            if (at < old) { t = (int32_t)(at / d) + rt_in[i]; osc_ev_lin(b + i, hw, t > 32767 ? 32767 : t); }
+            if ((wave & OSC_PLS) && at + pw < old + pw) { t = (int32_t)((at + pw) / d) + rt_in[i]; osc_ev_lin(b + i, 65536, t > 32767 ? 32767 : t); }
+            osc_ev_lin(b + i, osc_naive(0, pw, wave) - osc_naive(at, pw, wave), rt_in[i]);
+        } else {
+            cur = osc_naive(ph, pw, wave);
+            if (rt_out) rt_out[i] = -1;
+            if (ph < inc && d) {
+                int32_t t = (int32_t)(ph / d);
+                osc_ev_lin(b + i, hw, t);
+                if (rt_out) rt_out[i] = t;
+            }
+            if ((wave & OSC_PLS) && ph + pw < inc && d) osc_ev_lin(b + i, 65536, (int32_t)((ph + pw) / d));
+        }
+        b[i + BL_N / 2u] += cur;
+    }
+done:
+    o->ph = ph; o->prev = cur; o->w = BL_N / 2u;
+    for (i = 0; i < BL_N; i++) o->q[i] = b[OSC_BLK + i];
+}
+/* the usual ones, each its own loop: a saw, a pulse, both; an oscillator that is off only turns */
+static void __attribute__((noinline)) osc_run_saw(osc_t *o, int32_t *b, uint32_t inc) { osc_run_in(o, b, inc, 0, OSC_SAW, 0, 0, 0, 0); }
+static void __attribute__((noinline)) osc_run_pls(osc_t *o, int32_t *b, uint32_t inc, uint32_t pw, uint32_t wave) { osc_run_in(o, b, inc, pw, wave, 0, 0, 0, 0); }
+static void __attribute__((noinline)) osc_run_any(osc_t *o, int32_t *b, uint32_t inc, uint32_t pw, uint32_t wave, const uint32_t *fm, const int32_t *rt_in, int32_t *rt_out, int32_t *nv)
+{
+    osc_run_in(o, b, inc, pw, wave, fm, rt_in, rt_out, nv);
+}
+static inline void osc_run(osc_t *o, int32_t *b, uint32_t inc, uint32_t pw, uint32_t wave)
+{
+    if (wave == OSC_SAW) osc_run_saw(o, b, inc);
+    else osc_run_pls(o, b, inc, pw, wave);
+}
+
 /* ---- (NOTTURNO) the filters' precision. The cutoff's g comes from a Q24 table and the states carry FQ = 8 bits under
  * the signal's last one: at 35 Hz the old Q12 coefficients and states let a quiet signal stop dead (a step of 1000 settled
  * at 0) and left ~1 % distortion on the bass. The chip multiplies 32 x 32 -> 64 in one instruction, so this costs about

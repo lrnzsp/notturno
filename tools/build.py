@@ -233,6 +233,8 @@ def check(img, syms, dis, rt):
         errors.append(f".ram_text contains calls: {rt_calls[:3]}")
     else:
         notes.append(f".ram_text: {len([ln for ln in rt.splitlines() if LINE.match(ln)])} insns, no calls")
+    if not re.search(r'\bst_paint\b', syms):   # (inlined it paints over app_main's own variables: 2026-12-22)
+        errors.append("st_paint was inlined: it must be a function of its own")
     for ln in dis.splitlines():     # nothing may call or load an address in the chip ROM
         mm = LINE.match(ln)
         if not mm:

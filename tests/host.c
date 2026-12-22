@@ -10,9 +10,11 @@
  *                                             a film of your firmware, e.g. ffmpeg -r 30 -i OUT-%05d.ppm ...)
  *
  * Change SCRIPT below to try your own app. */
+#ifndef OBV_WASM
 #include <poll.h>
 #include <time.h>
 #include <unistd.h>
+#endif
 #include <stdint.h>
 #ifndef OBV_WASM                                /* (OBV_WASM: the browser simulator, web/sim/sim.c, brings its own few) */
 #include <stdio.h>
@@ -375,7 +377,7 @@ static void perf_report(void)
  * "end"; what the script would say, now. SysEx frames wait for their turn as on the wire */
 static void host_live(void)
 {
-#if defined(__linux__) || defined(__APPLE__)
+#if (defined(__linux__) || defined(__APPLE__)) && !defined(OBV_WASM)
     static int on = -1;
     static char buf[1 << 16], *sxq[256];
     static uint32_t n, qr, qw;

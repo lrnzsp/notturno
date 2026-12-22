@@ -67,6 +67,42 @@ static void rm_release(void)
     for (t = 0; t < NTRK; t++) for (n = 0; n < 128u; n++) if (rm_held[t][n >> 5] >> (n & 31u) & 1u) play_note(0, n, 0, t);
     memset(rm_held, 0, sizeof rm_held);
 }
+/* The app's notes and pads come in bunches (a chord: several messages in one millisecond), and the platform holds one
+ * SysEx at a time: they have a queue of their own, filled as they arrive (usb.c, in TIMER5) and played by the main loop,
+ * also while the screen draws (app_idle) */
+#define RMF 64u
+static uint8_t rm_fq[RMF][4];
+static volatile uint32_t rm_fw, rm_fr;
+static void rm_note(uint32_t c, uint32_t t, uint32_t a, uint32_t v)
+{
+    uint32_t m = 1u << (a & 31u), *h;
+    rm_seen_t = fm1_ms; rm_on = 1;
+    if (c == RM_SMP_PLAY) { if (t < SMP_N) { rm_slot = t; smp_ask(t, v ? v : 100u, (int32_t)a - 64, 0); } return; }
+    if (t >= NTRK || !a) return;
+    h = &rm_held[t][a >> 5];
+    if (*h & m) { *h &= ~m; play_note(0, a, 0, t); }
+    if (v) { *h |= m; play_note(1, a, v, t); }
+}
+static void rm_fast(void)
+{
+    while (rm_fr != rm_fw) {
+        const uint8_t *q = rm_fq[rm_fr % RMF];
+        RING_TAKE();
+        rm_note(q[0], q[1], q[2], q[3]);
+        rm_fr++;
+    }
+}
+static int rm_fast_in(const uint8_t *m, uint32_t n)     /* F0 7D 'N' 'T' cmd a b c F7; 1: taken */
+{
+    uint8_t *q;
+    if (n != 9u || m[1] != 0x7Du || m[2] != 'N' || m[3] != 'T' || (m[4] != RM_NOTE && m[4] != RM_SMP_PLAY)) return 0;
+    if (rm_fw - rm_fr >= RMF) return 1;
+    q = rm_fq[rm_fw % RMF];
+    q[0] = m[4]; q[1] = m[5]; q[2] = m[6]; q[3] = m[7];
+    RING_PUBLISH();
+    rm_fw++;
+    return 1;
+}
 static int rm_can_write(void) { return !ctl_seq_run && engine_quiet(); }
 
 /* the bytes between F0 and F7 -> the reply's length in rm_out, 0: none */
@@ -171,11 +207,7 @@ static uint32_t rm_handle(const uint8_t *p, uint32_t n)
         if (rm_keys) say("KEYS: SAMPLER"); else trk_select(t);
         break;
     case RM_NOTE:                               /* track, note, velocity (0 = off) */
-        TRK(3u); if (!a[1]) return 0;
-        m = 1u << (a[1] & 31u);
-        if (a[2]) { if (rm_held[t][a[1] >> 5] & m) play_note(0, a[1], 0, t); rm_held[t][a[1] >> 5] |= m; play_note(1, a[1], a[2], t); }
-        else if (rm_held[t][a[1] >> 5] & m) { rm_held[t][a[1] >> 5] &= ~m; play_note(0, a[1], 0, t); }
-        return 0;
+        TRK(3u); rm_note(c, t, a[1], a[2]); return 0;
     case RM_SAVE: if ((pend_slot && pend_slot != set.pat + 1u) || pat_queue) rc = RC_BUSY; else pat_save_to(set.pat); dirty_page = 1; rm_out[w++] = (uint8_t)rc; break;
     case RM_SMP_DIR:                            /* per slot: length (3), a, b, volume, pitch + 64, reverse, name (10) */
         for (i = 0; i < SMP_N; i++) {
@@ -241,7 +273,7 @@ static uint32_t rm_handle(const uint8_t *p, uint32_t n)
         if (!rm_can_write()) { rc = RC_BUSY; goto code; }
         smpd.s[t].len = 0; if (smp_dir_save()) rc = RC_FLASH;
         goto code;
-    case RM_SMP_PLAY: NEED(3u); if (t < SMP_N) rm_slot = t, smp_ask(t, a[2] ? a[2] : 100u, (int32_t)a[1] - 64, 0); return 0;
+    case RM_SMP_PLAY: NEED(3u); rm_note(c, t, a[1], a[2]); return 0;
     case RM_SMP_PEAKS: {                        /* slot -> the slot, its waveform as 120 peaks of 7 bits (every 3rd sample is enough for a picture) */
         const smp_t *s;
         const uint8_t *q;
@@ -285,6 +317,7 @@ static void remote_poll(void)
         if (rm_up.on) { rm_up.on = 0; smp_lock = 0; }
     }
     if (smp_dirty && fm1_ms - smp_t0 > 2000u && rm_can_write() && !rm_up.on) { smp_dirty = 0; smp_dir_save(); }
+    rm_fast();
     if (!ota_frame_get(&p, &n) || n < 4u || p[0] != 0x7Du || p[1] != 'N' || p[2] != 'T' || p[3] < RM_HELLO || p[3] >= RM_END) return;
     w = rm_handle(p, n);
     ota_frame_done();

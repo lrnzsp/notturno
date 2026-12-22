@@ -1037,96 +1037,111 @@ static inline __attribute__((always_inline)) void fglide_step(fglide_t *f, uint3
     if (ft == F_TRAVEL) { f->c2.a1 += f->d2.a1; f->c2.a2 += f->d2.a2; f->c2.a3 += f->d2.a3; }
 }
 
-static inline __attribute__((always_inline)) int32_t voice_filter(voice_t *v, const fglide_t *f, uint32_t ft, int32_t mix, int32_t morph_q)
+/* (NOTTURNO) from the mix to the bus, sixteen samples through one filter type: ft is a constant in each copy, so nothing
+ * is decided a sample, and the states stay in registers (the voice and the bus could be the same memory to the compiler) */
+static inline __attribute__((always_inline)) void voice_out_in(voice_t *v, int32_t *restrict out, const int32_t *restrict mx, uint32_t ft)
 {
-    int32_t lp, bp, hp;
-    if (ft == F_LP24) return lad_step(&f->lc, &v->lad, mix);
-    svf_step(&f->c1, &v->f1, mix, &lp, &bp, &hp);
-    switch (ft) {
-    case F_HP12: return hp;
-    case F_BP12: return bp;
-    case F_NOTCH: return hp + lp;
-    case F_SEM: return lp + (((hp - lp) * morph_q) >> 7);   /* the SEM's LP .. notch .. HP pot */
-    case F_TRAVEL: return svf_hp(&f->c2, &v->f2, lp);   /* (ITALO) low-pass, then high-pass */
-    default: return lp;
+    const part_t *g = &pt[v->part];
+    int32_t amp0 = v->amp0, da = v->amp1 - v->amp0, gl = v->gl, gr = v->gr, drv = g->drive_q12, morph_q = g->morph_q;
+    lad_state_t ls = {{0}};
+    svf_state_t s1 = {0, 0}, s2 = {0, 0};
+    fglide_t fg;
+    uint32_t i;
+    fglide_start(&fg, v, ft);
+    if (ft == F_LP24) ls = v->lad; else s1 = v->f1;
+    if (ft == F_TRAVEL) s2 = v->f2;
+    for (i = 0; i < CTL; i++) {
+        int32_t y, amp, lp, bp, hp, mix = sat_in((((mx[i] >> 7) >> 3) * drv) >> 9);   /* the input stage: DRIVE's gain, then a tanh (never a hard clip) */
+        if (ft == F_LP24) y = lad_step(&fg.lc, &ls, mix);
+        else {
+            svf_step(&fg.c1, &s1, mix, &lp, &bp, &hp);
+            y = ft == F_HP12 ? hp : ft == F_BP12 ? bp : ft == F_NOTCH ? hp + lp
+              : ft == F_SEM ? lp + (((hp - lp) * morph_q) >> 7)   /* the SEM's LP .. notch .. HP pot */
+              : ft == F_TRAVEL ? svf_hp(&fg.c2, &s2, lp) : lp;   /* (ITALO) TRAVEL: low-pass, then high-pass */
+        }
+        y = sat_knee(y);
+        fglide_step(&fg, ft);
+        amp = amp0 + ((da * (int32_t)i) >> 4);
+        y = (y * amp) >> 16;
+        out[2u * i] += (y * gl) >> 12;
+        out[2u * i + 1u] += (y * gr) >> 12;
     }
+    if (ft == F_LP24) v->lad = ls; else v->f1 = s1;
+    if (ft == F_TRAVEL) v->f2 = s2;
+}
+static void __attribute__((noinline)) voice_out_lp24(voice_t *v, int32_t *out, const int32_t *mx) { voice_out_in(v, out, mx, F_LP24); }
+static void __attribute__((noinline)) voice_out_lp12(voice_t *v, int32_t *out, const int32_t *mx) { voice_out_in(v, out, mx, F_LP12); }
+static void __attribute__((noinline)) voice_out_trv(voice_t *v, int32_t *out, const int32_t *mx) { voice_out_in(v, out, mx, F_TRAVEL); }
+static void __attribute__((noinline)) voice_out_any(voice_t *v, int32_t *out, const int32_t *mx, uint32_t ft) { voice_out_in(v, out, mx, ft); }
+static void voice_out(voice_t *v, int32_t *out, const int32_t *mx, uint32_t ft)
+{
+    if (ft == F_LP24) voice_out_lp24(v, out, mx);
+    else if (ft == F_LP12) voice_out_lp12(v, out, mx);
+    else if (ft == F_TRAVEL) voice_out_trv(v, out, mx);
+    else voice_out_any(v, out, mx, ft);
 }
 
-/* (ITALO) a PARA card: every key's pair at its keying's level, one sum, then the card's one input stage, filter, amp.
- * Its own loop, so the usual voice's stays as lean as it was */
+/* (ITALO) a PARA card: every key's pair at its keying's level, one sum, then the card's one input stage, filter, amp */
 static void para_render(voice_t *v, int32_t *out)
 {
     const part_t *g = &pt[v->part];
-    para_t *ps = para[v->part], *act[NPARA];
-    uint32_t i, k, na = 0, pw1 = v->pw1, pw2 = v->pw2, ww1 = g->w1, ww2 = g->w2, ft = g->ftype;
-    int32_t amp0 = v->amp0, da = v->amp1 - v->amp0, gl = v->gl, gr = v->gr, l1 = g->lvl1, l2 = g->lvl2, ln = g->lvln;
-    int32_t drv = g->drive_q12, morph_q = g->morph_q;
-    int32_t hw1 = (ww1 & OSC_SAW ? -65536 : 0) + (ww1 & OSC_PLS ? -65536 : 0);
-    int32_t hw2 = (ww2 & OSC_SAW ? -65536 : 0) + (ww2 & OSC_PLS ? -65536 : 0);
-    fglide_t fg = {{0}};                        /* (all set by fglide_start for the type in use; zeroed so the rest is not garbage) */
-    for (k = 0; k < NPARA; k++) if (ps[k].lv0 || ps[k].lv1) act[na++] = &ps[k];   /* (only the sounding pairs) */
-    fglide_start(&fg, v, ft);
-    for (i = 0; i < CTL; i++) {
-        int32_t mix = 0, y, amp;
-        for (k = 0; k < na; k++) {
-            para_t *q = act[k];
-            int32_t lv = q->lv0 + (((q->lv1 - q->lv0) * (int32_t)i) >> 4), s1 = 0, s2 = 0;
-            if (l1) s1 = osc_step(&q->o1, q->inc1, q->inc1 >> 15, pw1, ww1, hw1, -1);
-            if (l2) s2 = osc_step(&q->o2, q->inc2, q->inc2 >> 15, pw2, ww2, hw2, -1);
-            mix += (int32_t)(((int64_t)(s1 * l1 + s2 * l2) * lv) >> 16);   /* (each at half: a chord stays in range) */
-        }
-        if (ln) mix += ((int32_t)(xorshift(&v->noise) >> 16) - 32768) * ln;
-        mix >>= 7;
-        mix = sat_in(((mix >> 3) * drv) >> 9);
-        y = sat_knee(voice_filter(v, &fg, ft, mix, morph_q));
-        fglide_step(&fg, ft);
-        amp = amp0 + ((da * (int32_t)i) >> 4);
-        y = (y * amp) >> 16;
-        out[2u * i] += (y * gl) >> 12;
-        out[2u * i + 1u] += (y * gr) >> 12;
+    para_t *ps = para[v->part];
+    uint32_t i, k;
+    int32_t l1 = g->lvl1, l2 = g->lvl2, ln = g->lvln, mx[CTL], b1[CTL + BL_N], b2[CTL + BL_N];
+    for (i = 0; i < CTL; i++) mx[i] = 0;
+    for (k = 0; k < NPARA; k++) {
+        para_t *q = &ps[k];
+        int32_t lv0 = q->lv0, dl = q->lv1 - q->lv0;
+        if (!q->lv0 && !q->lv1) continue;       /* (only the sounding pairs) */
+        if (l1) osc_run(&q->o1, b1, q->inc1, v->pw1, g->w1);
+        if (l2) osc_run(&q->o2, b2, q->inc2, v->pw2, g->w2);
+        for (i = 0; i < CTL; i++)               /* (each at half: a chord stays in range) */
+            mx[i] += (int32_t)(((int64_t)((l1 ? b1[i] * l1 : 0) + (l2 ? b2[i] * l2 : 0)) * (lv0 + ((dl * (int32_t)i) >> 4))) >> 16);
     }
+    if (ln) for (i = 0; i < CTL; i++) mx[i] += ((int32_t)(xorshift(&v->noise) >> 16) - 32768) * ln;
+    voice_out(v, out, mx, g->ftype);
 }
 
 /* ---- the samples of one voice: oscillators -> mix -> input stage (drive) -> filter -> amp -> pan */
+static inline uint32_t xmod_inc(uint32_t inc1, int32_t src, uint32_t xq)   /* OSC2 -> OSC1 linear FM, the step never below inc/16 */
+{
+    int32_t m = (int32_t)(inc1 >> 8 > 0x200000u ? 0x200000u : inc1 >> 8) * (((src >> 8) * (int32_t)xq) >> 6);
+    m += (int32_t)inc1;
+    return m < (int32_t)(inc1 >> 4) ? inc1 >> 4 : (uint32_t)m;
+}
 static void voice_render(voice_t *v, int32_t *out)
 {
-    uint32_t i, inc1 = v->inc1, inc2 = v->inc2, pw1 = v->pw1, pw2 = v->pw2, d1 = inc1 >> 15, d2 = inc2 >> 15;
-    int32_t amp0 = v->amp0, da = v->amp1 - v->amp0, gl = v->gl, gr = v->gr, o2n = v->o2.prev;
     const part_t *g = &pt[v->part];
-    int32_t l1 = g->lvl1, l2 = g->lvl2, ln = g->lvln, drv = g->drive_q12, morph_q = g->morph_q;
-    uint32_t ft = g->ftype, xq = g->xmod_q, sy = g->sync_on, ww1 = g->w1, ww2 = g->w2;
-    int32_t hw1 = (ww1 & OSC_SAW ? -65536 : 0) + (ww1 & OSC_PLS ? -65536 : 0);
-    int32_t hw2 = (ww2 & OSC_SAW ? -65536 : 0) + (ww2 & OSC_PLS ? -65536 : 0);
-    fglide_t fg = {{0}};                        /* (all set by fglide_start for the type in use; zeroed so the rest is not garbage) */
+    uint32_t i, inc1 = v->inc1, inc2 = v->inc2, pw1 = v->pw1, pw2 = v->pw2, xq = g->xmod_q, sy = g->sync_on, ww1 = g->w1, ww2 = g->w2;
+    int32_t l1 = g->lvl1, l2 = g->lvl2, ln = g->lvln, mx[CTL], b1[CTL + BL_N], b2[CTL + BL_N];
     if (v->drum == 1u) { drum_render(v, out); return; }   /* (ITALO) a hit, a PARA card: their own loops */
     if (v->drum == 2u) { para_render(v, out); return; }
-    fglide_start(&fg, v, ft);
-    for (i = 0; i < CTL; i++) {
-        int32_t s1, s2, mix, y, amp, rt = -1;
-        uint32_t ie = inc1;
-        if (xq) {                               /* OSC2 -> OSC1 linear FM, the step never below inc/16 */
-            int32_t m = (int32_t)(inc1 >> 8 > 0x200000u ? 0x200000u : inc1 >> 8) * (((o2n >> 8) * (int32_t)xq) >> 6);
-            m += (int32_t)inc1;
-            ie = m < (int32_t)(inc1 >> 4) ? inc1 >> 4 : (uint32_t)m;
-            d1 = ie >> 15;
+    if (xq && sy) {                             /* each needs the other's last sample: one at a time */
+        int32_t hw1 = (ww1 & OSC_SAW ? -65536 : 0) + (ww1 & OSC_PLS ? -65536 : 0), hw2 = (ww2 & OSC_SAW ? -65536 : 0) + (ww2 & OSC_PLS ? -65536 : 0);
+        for (i = 0; i < CTL; i++) {
+            uint32_t ie = xmod_inc(inc1, v->o2.prev, xq), d1 = ie >> 15;
+            int32_t rt = -1;
+            b1[i] = osc_step(&v->o1, ie, d1, pw1, ww1, hw1, -1);
+            if (v->o1.ph < ie && d1) rt = (int32_t)(v->o1.ph / d1);
+            b2[i] = osc_step(&v->o2, inc2, inc2 >> 15, pw2, ww2, hw2, rt);
         }
-        s1 = osc_step(&v->o1, ie, d1, pw1, ww1, hw1, -1);
-        if (sy && v->o1.ph < ie && d1)
-            rt = (int32_t)(v->o1.ph / d1);
-        s2 = osc_step(&v->o2, inc2, d2, pw2, ww2, hw2, rt);
-        o2n = v->o2.prev;
-        mix = s1 * l1 + s2 * l2;
-        if (ln) mix += ((int32_t)(xorshift(&v->noise) >> 16) - 32768) * ln;
-        mix >>= 7;
-        mix = sat_in(((mix >> 3) * drv) >> 9);  /* the input stage: DRIVE's gain, then a tanh (never a hard clip) */
-        y = sat_knee(voice_filter(v, &fg, ft, mix, morph_q));
-        fglide_step(&fg, ft);
-        amp = amp0 + ((da * (int32_t)i) >> 4);
-        y = (y * amp) >> 16;
-        out[2u * i] += (y * gl) >> 12;
-        out[2u * i + 1u] += (y * gr) >> 12;
+    } else if (xq) {
+        int32_t nv[CTL];
+        uint32_t fm[CTL];
+        osc_run_any(&v->o2, b2, inc2, pw2, ww2, 0, 0, 0, nv);
+        for (i = 0; i < CTL; i++) fm[i] = xmod_inc(inc1, nv[i], xq);
+        osc_run_any(&v->o1, b1, inc1, pw1, ww1, fm, 0, 0, 0);
+    } else if (sy) {
+        int32_t rt[CTL];
+        osc_run_any(&v->o1, b1, inc1, pw1, ww1, 0, 0, rt, 0);
+        osc_run_any(&v->o2, b2, inc2, pw2, ww2, 0, rt, 0, 0);
+    } else {
+        osc_run(&v->o1, b1, inc1, pw1, ww1);
+        osc_run(&v->o2, b2, inc2, pw2, ww2);
     }
-    (void)o2n;
+    for (i = 0; i < CTL; i++) mx[i] = b1[i] * l1 + b2[i] * l2;
+    if (ln) for (i = 0; i < CTL; i++) mx[i] += ((int32_t)(xorshift(&v->noise) >> 16) - 32768) * ln;
+    voice_out(v, out, mx, g->ftype);
 }
 
 static int32_t bus[NPART][2u * HALF_FRAMES], snd_c[HALF_FRAMES], snd_d[HALF_FRAMES], snd_r[HALF_FRAMES], snd_v[HALF_FRAMES];

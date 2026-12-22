@@ -51,6 +51,23 @@ def stats(i, o, quiet=False):
     sys.exit("no answer (an older firmware?)")
 
 
+def crash(i, o, part=0):
+    """The last crash's record (it outlives restarts, not a power-off); look the PC up in build/obervave.dis of the build that crashed."""
+    names = ["magic", "count", "vector", "pc", "rets", "emu", "dbg", "sp", "psr", "icfg", "uptime ms", "etm0", "etm1", "etm2", "etm3", "early", "reset why"]
+    for _ in range(4):
+        o.send(mido.Message("sysex", data=[0x7D, 0x4E, 0x54, 3] + ([part] if part else [])))
+        end = time.monotonic() + 0.7
+        while time.monotonic() < end:
+            for m in i.iter_pending():
+                d = m.data if m.type == "sysex" else ()
+                if len(d) == 89 and d[:4] == (0x7D, 0x4E, 0x54, 4):
+                    for k, n in enumerate(names):
+                        print(f"  {n:10} {sum(d[4 + 5 * k + j] << (7 * j) for j in range(5)) & 0xFFFFFFFF:08X}")
+                    return
+            time.sleep(0.005)
+    sys.exit("no answer")
+
+
 def tap(o, b):
     o.send(mido.Message("sysex", data=[0x7D, 0x4E, 0x54, 2, b]))
     time.sleep(0.4)
@@ -117,6 +134,8 @@ def main(a):
     i, o = ports()
     if a[0] == "stats":
         stats(i, o)
+    elif a[0] == "crash":
+        crash(i, o, int(a[1]) if len(a) > 1 else 0)
     elif a[0] == "tap":
         for b in a[1:]:
             tap(o, BTN[b] if b in BTN else int(b))

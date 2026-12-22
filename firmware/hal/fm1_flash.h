@@ -220,9 +220,8 @@ static void fl_plain_window_init(void)
     SFCENC_UNENC_L = FL_XIP(FL_PLAIN_LO);         /* FM-1 0x0208F000 (0x93000); SMK 0x02099000 (0x9D000) */
     SFCENC_UNENC_H = 0x07FFFFFFu;
     SFCENC_CON |= 2u;
-    __asm__ volatile("cli" ::: "memory");
+    __asm__ volatile("csync" ::: "memory");          /* (NOTTURNO: called at boot with the interrupts still off, and they stay so) */
     fl_inval(FL_PLAIN_LO, 0x100000u - FL_PLAIN_LO);   /* drop any decrypted lines */
-    __asm__ volatile("csync\n\tsti" ::: "memory");
 }
 
 /* (OberVave 4.0, Arctic Scream 2.1.9's, as fm1-base's felucca-bsp fm1_flash_access.h) It nests: the caller's ICFG is

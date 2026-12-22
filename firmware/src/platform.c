@@ -658,6 +658,9 @@ void fm1_cstart(void)
 #else
     flash_ok = FL_JEDEC_OK(FL_FAR(fl_jedec_ram)());
 #endif
+#if !BOARD_SMK37
+    fl_plain_window_init();                     /* (NOTTURNO) the sampler reads its sounds over XIP: without this they come back "decrypted" */
+#endif
     ota_boot_cleanup();
     lcd_init();
     lcd_fill(0, 0, 240, 240, C_BLACK);

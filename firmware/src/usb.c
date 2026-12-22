@@ -716,6 +716,9 @@ static void sysex_byte(uint8_t b)
             ok = usb.sysex[i] == UBOOT_KEY[i];
         if (ok)
             usb.uboot_req = 1;
+#ifdef SX_FAST_HOOK
+        else if (SX_FAST_HOOK(usb.sysex, usb.sx_len)) ;   /* (the app's: short ones that may come in a bunch, not through sx_frame) */
+#endif
 #if FELUCCA_OTA
         else if (usb.sx_len == 6u && usb.sysex[1] == 0x22 && usb.sysex[2] == 0x24 && usb.sysex[3] == 0x35 &&
                  usb.sysex[4] == 0x7F)
