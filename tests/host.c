@@ -10,6 +10,9 @@
  *                                             a film of your firmware, e.g. ffmpeg -r 30 -i OUT-%05d.ppm ...)
  *
  * Change SCRIPT below to try your own app. */
+#include <poll.h>
+#include <time.h>
+#include <unistd.h>
 #include <stdint.h>
 #ifndef OBV_WASM                                /* (OBV_WASM: the browser simulator, web/sim/sim.c, brings its own few) */
 #include <stdio.h>
@@ -368,11 +371,49 @@ static void perf_report(void)
                (unsigned long long)(perf_insns / perf_frames), (unsigned long long)perf_frames);
 }
 
+/* OBV_LIVE=1: in real time, driven through stdin a line at a time (ios/Prove/Modello.swift): "sx HEX", "btn N", "enc ID N",
+ * "end"; what the script would say, now. SysEx frames wait for their turn as on the wire */
+static void host_live(void)
+{
+#if defined(__linux__) || defined(__APPLE__)
+    static int on = -1;
+    static char buf[1 << 16], *sxq[256];
+    static uint32_t n, qr, qw;
+    static struct timespec t0;
+    struct timespec now;
+    struct pollfd pf = {0, POLLIN, 0};
+    int a, b;
+    char *nl;
+    if (on < 0) { on = getenv("OBV_LIVE") != 0; setvbuf(stdout, 0, _IOLBF, 0); clock_gettime(CLOCK_MONOTONIC, &t0); }
+    if (!on) return;
+    end_ms = 0x7FFFFFFF;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    a = (int)fm1_ms - (int)((now.tv_sec - t0.tv_sec) * 1000 + (now.tv_nsec - t0.tv_nsec) / 1000000);
+    if (a > 0) usleep((useconds_t)a * 1000u);
+    while (poll(&pf, 1, 0) > 0) {
+        ssize_t k = read(0, buf + n, sizeof buf - 1u - n);
+        if (k <= 0) { end_ms = fm1_ms; return; }
+        n += (uint32_t)k; buf[n] = 0;
+        while ((nl = strchr(buf, '\n'))) {
+            *nl = 0;
+            if (!strncmp(buf, "sx ", 3) && qw - qr < 256u) sxq[qw++ % 256u] = strdup(buf + 3);
+            else if (sscanf(buf, "btn %d", &a) == 1) { host_edges |= 1u << a; host_rel_next |= 1u << a; }
+            else if (sscanf(buf, "enc %d %d", &a, &b) == 2) host_enc[a % HOST_NENC] += b;
+            else if (!strcmp(buf, "end")) end_ms = fm1_ms;
+            n -= (uint32_t)(nl + 1 - buf);
+            memmove(buf, nl + 1, n + 1u);
+        }
+    }
+    if (qr != qw && !host_sx_busy()) { host_sx_put(sxq[qr % 256u]); free(sxq[qr++ % 256u]); }
+#endif
+}
+
 static void platform_poll(void)                 /* one call = one millisecond */
 {
     static uint32_t step, shot, owed, frame;
     static int32_t blk[2u * HALF_FRAMES];
     fm1_ms++;
+    host_live();
 #if BOARD_SMK37
     fm1_in.frames++;                            /* (the SMK scans ~625 frames a second; enough for "settled") */
 #endif

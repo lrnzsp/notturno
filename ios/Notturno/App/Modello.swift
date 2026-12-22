@@ -155,7 +155,7 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
         for t in 0..<4 {
             if tutto || s.hPassi[t] != letti.hPassi[t] { guard await leggiPassi(t) else { return }; letti.hPassi[t] = s.hPassi[t] }
             if tutto || s.hSuono[t] != letti.hSuono[t] {
-                guard let r = await filo.chiedi(.getPatch, [UInt8(t)]) else { return }
+                guard let r = await filo.chiedi(.getPatch, [UInt8(t)]), r.first == UInt8(t) else { return }
                 let v = Proto.unpack(r[1...]); if v.count >= Proto.numParam && !manopole.keys.contains(where: { $0 >> 7 == t }) { suoni[t] = v }
                 letti.hSuono[t] = s.hSuono[t]
             }
@@ -169,7 +169,7 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
         if rileggi {
             var i = 0
             while i < 99 {
-                guard let r = await filo.chiedi(.progName, [UInt8(i)]) else { return }
+                guard let r = await filo.chiedi(.progName, [UInt8(i)]), r.first == UInt8(i) else { return }
                 for k in 0..<((r.count - 1) / 10) where i + k < 99 { programmi[i + k] = String(decoding: r[(1 + k * 10)..<(11 + k * 10)], as: UTF8.self).trimmingCharacters(in: .whitespaces) }
                 i += 24
             }
@@ -178,10 +178,10 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
     }
 
     private func leggiPassi(_ t: Int) async -> Bool {
-        guard let m = await filo.chiedi(.getMeta, [UInt8(t)]), let mm = Meta(m[1...]) else { return false }
+        guard let m = await filo.chiedi(.getMeta, [UInt8(t)]), m.first == UInt8(t), let mm = Meta(m[1...]) else { return false }
         var p: [Passo] = []
         for k in 0..<2 {
-            guard let r = await filo.chiedi(.getSteps, [UInt8(t)] + Proto.n14(k * 32) + [32]), r.count > 4 else { return false }
+            guard let r = await filo.chiedi(.getSteps, [UInt8(t)] + Proto.n14(k * 32) + [32]), r.count > 4, r[0] == UInt8(t), r[1] == UInt8(k * 32) else { return false }
             p += Passo.lista(Proto.unpack(r[4...]))
         }
         if p.count == 64 && daMandare[t] == nil && !metaDaMandare.contains(t) { meta[t] = mm; passi[t] = p }
@@ -192,7 +192,7 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
         guard let r = await filo.chiedi(.smpDir) else { return false }
         let c = Campione.lista(r); guard c.count == 8 else { return false }
         for i in 0..<8 where c[i].len != campioni[i].len || c[i].nome != campioni[i].nome || (c[i].pieno && onde[i].isEmpty) {
-            guard let p = await filo.chiedi(.smpPeaks, [UInt8(i)], attesa: 0.8) else { return false }
+            guard let p = await filo.chiedi(.smpPeaks, [UInt8(i)], attesa: 0.8), p.first == UInt8(i) else { return false }
             onde[i] = Array(p.dropFirst())
         }
         if regolazioni.isEmpty { campioni = c }

@@ -4,6 +4,16 @@ A firmware for the M-VAVE FM-1: ONE polyphonic analog-style synth in the spirit 
 poly synths of 1979-84 (OB-X / OB-8 era). Built on Dinghy (`../dinghy`, zvenson/dinghy, started from d44df7d).
 GPL-3.0. Identity `FM-1_95N`. Name by the user ("OberVave": Ober... + M-VAVE).
 
+## NOTTURNO's kits, sampler and iPhone app (branch `italo`, 2026-12-22)
+
+- `tools/gen_kits.py` -> `firmware/gen/obv_kits.h`, `obv_ulaw.h`: ten drum kits (KIT = `P_FMORPH` in DRUM mode; kit 0 as it was).
+- `obv_sampler.h`: 8 slots, 22050 Hz mu-law, 2 s each, ~7 s in 0xB9000..0xDFFFF (FM-1 only), read over XIP; its own track
+  (`smt`, 64 sixteenths, swung as track D), kept in the last 256 bytes of a pattern slot. Flash writes only when stopped and quiet.
+- `obv_remote.h`: the app's SysEx (F0 7D 'N' 'T' 0x10..), a request / a reply, STATE with hashes. New commands at the end.
+- `ios/`: the app (SwiftUI, CoreMIDI). `Core/` is Foundation only. `ios/prove.sh` runs Core and Modello.swift against the
+  firmware's host build, live (`OBV_LIVE=1`); `tests/remote_test.py [--fuzz N]` the protocol, the sound, the kits.
+  Screens: `ios/costruisci-app.sh` on the Mac (simulator, `-vista SEQ|NOTE|DRUM|SMP|SUONA`).
+
 ## Hard rules
 
 - Nothing from SLOOP / sloopDX / zp12 apps (no grooves, no other engines; no code CTL from their sequencers). Only this
