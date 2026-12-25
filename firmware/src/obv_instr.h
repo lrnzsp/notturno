@@ -140,6 +140,7 @@ static void ins_select(int32_t e)
 }
 
 /* ---- drawing: 20 px of title, then what the kind has, then rows of 36 */
+static uint32_t ins_new = 1;                    /* the screen was cleared or showed something else: every row */
 static void ins_draw_rows(int32_t y0, uint32_t in_sight)
 {
     uint32_t n, kind = ins_kind(), i, j, sel, top;
@@ -148,7 +149,17 @@ static void ins_draw_rows(int32_t y0, uint32_t in_sight)
     top = n <= in_sight || sel < in_sight / 2u ? 0u : sel - in_sight / 2u;
     if (n > in_sight && top > n - in_sight) top = n - in_sight;
     for (j = 0; j < in_sight && top + j < n; j++) {
+        static uint32_t was[6];                 /* what each row in sight shows: only a changed one is drawn (six are 75 ms) */
         int on = top + j == sel;
+        uint32_t h = (kind * 64u + top + j) * 8u + ins_track() + (on ? 4096u : 0u);
+        for (i = 0; i < 4u; i++) {
+            knob_view_t k;
+            const char *q = k.value;
+            ins_cell(&r[top + j][i], &k);
+            for (h = (h ^ (uint32_t)k.v) * 0x01000193u; *q; q++) h = (h ^ (uint8_t)*q) * 0x01000193u;
+        }
+        if (!ins_new && was[j] == h) continue;
+        was[j] = h;
         cv_begin(240, 36, on ? nt_a(INS_COL[ins_track()], 40) : NT_BG);
         for (i = 0; i < 4u; i++) {
             knob_view_t k;
@@ -171,6 +182,7 @@ static void ins_draw_rows(int32_t y0, uint32_t in_sight)
         cv_blit(0, (uint32_t)(y0 + 36 * (int32_t)j));
         app_idle();
     }
+    ins_new = 0;
 }
 static uint32_t ins_rec(void) { return rec_smp && rm_keys ? 1u : rec == REC_ON && !rm_keys; }
 static void ins_draw_top(void)

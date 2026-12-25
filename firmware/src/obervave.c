@@ -2691,7 +2691,7 @@ static void app_main(void)
         stats_poll();
         if (mirror_poll()) {                    /* FM-1 Mirror opened (or rows were lost): everything drawn again */
             lcd_fill(0, 0, 240, 240, C_PANEL);
-            dirty_hdr = dirty_page = dirty_steps = dirty_tags = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
+            dirty_hdr = dirty_page = dirty_steps = dirty_tags = ins_new = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
         }
         nw_frame_poll();                        /* (4.0: a network from the computer, tools/obervave_wifi.py) */
         if (backup_poll()) { platform_poll(); continue; }   /* (3.5) a restore from the backup page: nothing else runs */
@@ -2875,7 +2875,7 @@ static void app_main(void)
         if (rm_keys && np != page && np > PG_PERFORM && np <= PG_ARP) np = PG_INSTR;   /* (the sampler has no oscillators: its own page) */
         if (page == PG_INSTR && np == page && !rm_keys && !ins_rec() && fm1_ms - ins_t > 60000u) { np = PG_PERFORM; ins_pin = 0; }   /* a minute untouched: the road */
         if (np != page) {
-            if (np == PG_INSTR) ins_poke();
+            if (np == PG_INSTR) { ins_poke(); ins_new = 1; }
             if (layer_lock) { layer = L_NONE; layer_lock = 0; }
             if (is_seq_page(np) != is_seq_page(page)) {   /* into / out of the full-screen sequencer: all new */
                 lcd_fill(0, 0, 240, 240, C_PANEL);
@@ -3083,7 +3083,7 @@ static void app_main(void)
             if (smk_check(&redraw)) continue;
             if (redraw) {
                 lcd_fill(0, 0, 240, 240, C_PANEL);   /* (the strips leave gaps between them) */
-                dirty_hdr = dirty_page = dirty_steps = dirty_tags = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
+                dirty_hdr = dirty_page = dirty_steps = dirty_tags = ins_new = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
                 smk_ov_dirty = 1;
             }
         }
@@ -3097,7 +3097,7 @@ static void app_main(void)
             if (nn != nt_prev) {
                 nt_prev = nn;
                 lcd_fill(0, 0, 240, 240, nn ? NT_BG : C_PANEL);
-                dirty_hdr = dirty_page = dirty_steps = dirty_tags = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
+                dirty_hdr = dirty_page = dirty_steps = dirty_tags = ins_new = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
             }
         }
         if (page == PG_INSTR) {                 /* (its title: REC, the count-in) */
