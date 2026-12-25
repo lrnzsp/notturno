@@ -85,7 +85,7 @@ var falliti = 0
             if mm != m.meta[t] { ok = false; print("       meta \(t) \(mm) \(m.meta[t])") }
             if v[0..<68] != m.suoni[t][0..<68] { ok = false; print("       suono \(t)", (0..<68).filter { v[$0] != m.suoni[t][$0] }) }
         }
-        let s = Proto.unpack(await gira(.smtGet)[...])[12..<76].map { Int($0) - 1 }
+        let s = Colpi(Proto.unpack(await gira(.smtGet)[...]))!
         let dir = Campione.lista(await gira(.smpDir))
         if s != m.colpi || dir != m.campioni { print("       campionatore", dir) }
         prova(ok && s == m.colpi && dir == m.campioni, cosa)
@@ -104,7 +104,7 @@ var falliti = 0
     for i in [0, 3, 6, 10, 14, 33] { m.nota(1, i, i % 8) }
     m.nota(1, 0, 4); m.nota(1, 0, 2); m.nota(0, 0, 0); m.allunga(0, da: 0, a: 5); m.accendi(0, 20)
     for v in stride(from: 0, through: 127, by: 3) { m.regola(1, .cutoff, v); m.regola(3, .fine, 127 - v); if v % 9 == 0 { await dorme(0.004) } }
-    m.slot = 2; m.colpo(0); m.colpo(16); m.muto(2)
+    m.campione(2); m.colpo(0); m.colpo(16); m.muto(2)
     await confronta("una raffica di modifiche: tutte arrivate, l'ultima vince")
     prova(m.stato.muti == 4 && m.stato.tempo == Ritmo.tutti[3].bpm && m.kit == 4 && m.batteria != nil, "muti, tempo, kit")
     prova(m.meta.allSatisfy { $0.swing == Ritmo.tutti[3].swing } && m.passo(0, 3).gate == 127 && m.passo(0, 5).gate == 60, "swing su tutte, la nota lunga")
@@ -129,11 +129,31 @@ var falliti = 0
     c.riga("btn 8"); await dorme(0.2); c.riga("enc 6 1"); await dorme(0.6)
     prova(true, "(programma \(prog) -> \(m.stato.prog[m.stato.tasti]))")
     await confronta("una manopola girata sull'FM-1 si vede nell'app")
-    m.tastiFM1(); prova(await aspetta { m.stato.tasti == 1 }, "i tasti dell'FM-1 su SYNTH 1")
-    for _ in 0..<3 { m.tastiFM1() }; await dorme(0.4); prova(m.stato.tasti == 4, "e sul campionatore")
+    m.tasti(1); prova(await aspetta { m.stato.tasti == 1 }, "i tasti dell'FM-1 su SYNTH 1")
+    m.apri(.drum); await dorme(0.3); prova(m.stato.tasti == 3, "la pagina DRUM: i tasti suonano la batteria")
+    c.riga("enc 1 1"); prova(await aspetta { m.stato.tasti == 4 }, "ALGORITHM dopo la batteria: il campionatore, e l'app lo vede")
+    m.apri(.note); await dorme(0.3); prova(m.stato.tasti == 1 && m.traccia == 1, "la pagina NOTE: di nuovo SYNTH 1")
+    c.riga("enc 1 1"); prova(await aspetta { m.traccia == 2 }, "ALGORITHM cambia anche la pagina")
+    m.apri(.seq); await dorme(0.3); prova(m.stato.tasti == 2, "SEQ lascia lo strumento che c'è")
+
+    print("== una linea registrata, svuotata, ripresa")
+    m.pattern(6); _ = await aspetta(8) { m.stato.pattern == 6 && m.stato.coda == 0 }; await dorme(0.4)
+    if m.stato.suona { m.suona(); _ = await aspetta { !m.stato.suona } }
+    m.cancella(1); await dorme(0.4); m.dimenticaCopia()
+    m.registraLinea(1); prova(await aspetta { m.stato.linea == 1 && m.stato.attesa && m.stato.conta >= 1 }, "REC da fermo: conta quattro colpi")
+    prova(await aspetta(6) { m.stato.linea == 1 && !m.stato.attesa && m.stato.passo >= 2 }, "poi registra")
+    c.riga("keys 0x80"); await dorme(0.15); c.riga("keys 0"); await dorme(0.3); m.giu(1, 64); await dorme(0.1); m.su(1, 64)
+    prova(await aspetta(2) { m.passi[1].flatMap(\.note).sorted() == [64, 72] }, "un tasto dell'FM-1 e un pad dell'app, scritti nella linea e visti qui")
+    m.registraLinea(1); prova(await aspetta { m.stato.linea == -1 && m.stato.suona }, "REC ancora: smette, la musica va avanti")
+    let presa = m.passi[1]
+    m.cancella(1); prova(m.vuota(1), "svuotata"); await confronta("anche sull'FM-1")
+    m.ripristina(); await confronta("ANNULLA la riporta"); prova(m.passi[1] == presa, "nota per nota")
+    m.apri(.mixer); for v in stride(from: 100, through: 40, by: -3) { m.volume(0, v); m.volume(4, 127 - v); await dorme(0.006) }
+    await dorme(0.6); prova(m.stato.livelli[0] == 40 && m.stato.mixSmp[0] == 87, "MIXER: i volumi, bassi e campioni (\(m.stato.livelli[0]), \(m.stato.mixSmp[0]))")
+    m.suona(); _ = await aspetta { !m.stato.suona && m.stato.libero }
 
     print("== il campionatore")
-    m.slot = 1; m.suona(); _ = await aspetta { m.stato.suona }
+    m.apri(.smp); m.campione(1); m.suona(); _ = await aspetta { m.stato.suona }
     m.tastoRegistra(); await dorme(0.9)
     prova(m.registra && !m.stato.suona, "registra, e la musica si ferma")
     m.tastoRegistra()
@@ -144,6 +164,10 @@ var falliti = 0
     m.tastoRegistra(); await dorme(2.9); prova(!m.registra, "a due secondi si ferma da sola")
     prova(await aspetta(15) { m.campioni[1].len == Campione.max }, "e prende il posto di quella di prima")
     prova(await aspetta { m.stato.libero }, "silenzio")
+    m.registraLinea(4); prova(await aspetta(6) { m.stato.linea == 4 && !m.stato.attesa && m.stato.passo >= 2 }, "REC sulla linea del campionatore")
+    c.riga("keys 0x400"); await dorme(0.1); c.riga("keys 0"); prova(await aspetta(2) { zip(m.colpi.slot, m.colpi.toni).contains { $0 == 1 && $1 == 15 } }, "suonato dai tasti, con la sua intonazione")
+    m.cancella(4); await dorme(0.2); m.ripristina(); await confronta("svuotato e ripreso, intonazione compresa")
+    m.suona(); _ = await aspetta { !m.stato.suona && m.stato.libero }
     m.svuota(); prova(await aspetta { !m.campioni[1].pieno }, "svuotato"); await confronta("e la memoria lo sa")
 
     print("== risposte perse per strada")

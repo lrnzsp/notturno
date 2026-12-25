@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// Le cinque schermate, misure dal disegno. Le griglie sono Canvas: un solo strato da ridisegnare, non centinaia di viste.
+// Le sei schermate, misure dal disegno. Le griglie sono Canvas: un solo strato da ridisegnare, non centinaia di viste.
 import SwiftUI
 
 // MARK: SEQ
@@ -31,12 +31,12 @@ struct Strada: View {               // la palla corre sui sedici passi
     var body: some View {
         ZStack(alignment: .topLeading) {
             Path { p in
-                p.move(to: .init(x: 140, y: 31)); p.addLine(to: .init(x: 756, y: 31))
-                for i in 0..<4 { p.move(to: .init(x: 140 + CGFloat(i) * 154, y: 25)); p.addLine(to: .init(x: 140 + CGFloat(i) * 154, y: 31)) }
+                p.move(to: .init(x: 218, y: 31)); p.addLine(to: .init(x: 756, y: 31))
+                for i in 0..<4 { p.move(to: .init(x: 218 + CGFloat(i) * 134.4, y: 25)); p.addLine(to: .init(x: 218 + CGFloat(i) * 134.4, y: 31)) }
             }.stroke(Color.vi.opacity(0.6), lineWidth: 1.5)
             TimelineView(.animation(paused: !m.stato.suona)) { tl in
                 let p = m.posizione(tl.date).map { $0.truncatingRemainder(dividingBy: 16) }, f = (p ?? 0).truncatingRemainder(dividingBy: 1)
-                let x = 159 + CGFloat(p ?? 0) * 38.5
+                let x = 234 + CGFloat(p ?? 0) * 33.6
                 Palla(colore: .cy, giro: Double(x) / 22, raggio: 9, luce: p == nil ? 0.7 : 1 - 0.6 * f).frame(width: 40, height: 40)
                     .position(x: min(x, 756), y: 20 - (p == nil ? 0 : abs(sin(.pi * f)) * 7))
             }
@@ -47,42 +47,48 @@ struct Strada: View {               // la palla corre sui sedici passi
 struct RigaTraccia: View {
     let m: Modello, t: Int
     var body: some View {
-        let c = Color.tracce[t], muta = m.stato.muti >> t & 1 == 1
+        let c = Color.tracce[t], muta = m.stato.muti >> t & 1 == 1, mia = m.stato.tasti == t
         HStack(spacing: 0) {
-            Button { if t < 3 { m.traccia = t; m.vista = .note } else { m.vista = t == 3 ? .drum : .smp } } label: {
+            Button { m.linea(t) } label: {              // scelta: piena, la suonano i tasti dell'FM-1
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(Modello.nomi[t]).font(.jura(14)).tracking(1.5).foregroundStyle(c)
                     HStack(spacing: 5) {
-                        Text(t == 4 ? "CAMPIONE \(m.slot + 1)" : m.nomeSuono(t)).font(.jura(11)).foregroundStyle(Color.lilla)
-                        if m.stato.tasti == t { Tastiera().stroke(c, lineWidth: 1).frame(width: 17, height: 11) }
+                        Text(Modello.nomi[t]).font(.jura(14)).tracking(1.2)
+                        if mia { Tastiera().stroke(Color.fondo, lineWidth: 1).frame(width: 16, height: 10) }
                     }
-                }.lineLimit(1).frame(width: 98, height: 44, alignment: .leading)
-            }.buttonStyle(Piatto())
+                    Text(t == 4 ? "CAMPIONE \(m.slot + 1)" : m.nomeSuono(t)).font(.jura(11)).foregroundStyle(mia ? Color.fondo : .lilla)
+                }.lineLimit(1).foregroundStyle(mia ? Color.fondo : c).padding(.leading, 6).frame(width: 100, height: 44, alignment: .leading).background(mia ? c : .clear, ignoresSafeAreaEdges: [])
+            }.buttonStyle(Piatto()).accessibilityHint(mia ? "Apre la sua pagina" : "La suonano i tasti dell'FM-1").accessibilityAddTraits(mia ? .isSelected : [])
+            TastoRec(m: m, t: t).frame(width: 40, height: 44)
             Button { m.muto(t) } label: {
-                Text("M").font(.jura(13)).foregroundStyle(muta ? Color.fondo : c).frame(width: 26, height: 26).background(muta ? c : .clear, ignoresSafeAreaEdges: []).border(c, width: 1.5).frame(width: 42, height: 44)
+                Text("M").font(.jura(13)).foregroundStyle(muta ? Color.fondo : c).frame(width: 26, height: 26).background(muta ? c : .clear, ignoresSafeAreaEdges: []).border(c, width: 1.5).frame(width: 38, height: 44)
             }.buttonStyle(Piatto()).accessibilityLabel("Muto \(Modello.nomi[t])").accessibilityAddTraits(muta ? .isSelected : [])
-            Canvas { g, _ in disegna(&g, c) }.frame(width: 616, height: 44).contentShape(Rectangle())
-                .onTapGesture { p in tocca(min(15, max(0, Int(p.x / 38.5)))) }
+            TastoCancella(m: m, t: t).frame(width: 40, height: 44)
+            Canvas { g, _ in disegna(&g, c) }.frame(width: 538, height: 44).contentShape(Rectangle())
+                .onTapGesture { p in tocca(min(15, max(0, Int(p.x / 33.6)))) }
                 .accessibilityElement().accessibilityLabel("Passi di \(Modello.nomi[t]), battuta \(m.battuta + 1)").accessibilityValue(voce)
         }.frame(height: 44).opacity(muta ? 0.4 : 1)
     }
     private var voce: String { (0..<16).filter { acceso(m.battuta * 16 + $0) }.map { "\($0 + 1)" }.joined(separator: ", ") }
-    private func acceso(_ i: Int) -> Bool { t == 4 ? m.colpi[i] >= 0 : m.passo(t, i).acceso }
+    private func acceso(_ i: Int) -> Bool { t == 4 ? m.colpi.slot[i] >= 0 : m.passo(t, i).acceso }
     private func tocca(_ i: Int) {
         let k = m.battuta * 16 + i
-        if t == 4 { m.colpo(k) } else if t == 3 { m.vista = .drum } else { m.accendi(t, k) }
+        if t == 4 { m.colpo(k) } else if t == 3 { m.apri(.drum) } else { m.accendi(t, k) }
     }
     private func disegna(_ g: inout GraphicsContext, _ c: Color) {
         let ora = m.stato.suona && m.stato.passo / 16 == m.battuta && m.stato.passo >= 0 ? m.stato.passo % 16 : -1
         for i in 0..<16 {
-            let k = m.battuta * 16 + i, x = CGFloat(i) * 38.5 + 2, su = acceso(k), qui = i == ora
-            let r = CGRect(x: x + 0.75, y: 0.75, width: 33, height: 42.5)
+            let k = m.battuta * 16 + i, x = CGFloat(i) * 33.6 + 1, su = acceso(k), qui = i == ora
+            let r = CGRect(x: x + 0.75, y: 0.75, width: 30, height: 42.5)
             g.fill(Path(r), with: .color(c.opacity(qui && su ? 0.45 : i % 4 == 0 ? 0.09 : 0.02)))
             g.stroke(Path(r), with: .color(qui ? .bianco : c.opacity(su ? 0.75 : 0.28)), lineWidth: 1.5)
             guard su else { continue }
             let tinta = qui ? Color.bianco : c
-            func riga(_ y: CGFloat, legata: Bool = false) { g.fill(Path(CGRect(x: x + 6, y: y - 1.5, width: legata ? 38.5 : 22.5, height: 3)), with: .color(tinta)) }
-            if t == 4 { g.draw(Text("\(m.colpi[k] + 1)").font(.jura(17)).foregroundStyle(tinta), at: .init(x: x + 17.2, y: 22)) }
+            func riga(_ y: CGFloat, legata: Bool = false) { g.fill(Path(CGRect(x: x + 6, y: y - 1.5, width: legata ? 33.6 : 19.5, height: 3)), with: .color(tinta)) }
+            if t == 4 { 
+                let s = m.colpi.toni[k]
+                g.draw(Text("\(m.colpi.slot[k] + 1)").font(.jura(17)).foregroundStyle(tinta), at: .init(x: x + 15.7, y: s == 0 ? 22 : 16))
+                if s != 0 { g.draw(Text(s > 0 ? "+\(s)" : "\(s)").font(.jura(11)).foregroundStyle(tinta), at: .init(x: x + 15.7, y: 34)) }
+            }
             else if t == 3 {
                 let h = m.passo(3, k).note.map(Tamburo.di)
                 for (chi, y) in [("K", 36.0), ("SZC", 26.5), ("LMI", 17), ("HOPRB", 7.5)] where h.contains(where: { chi.contains($0) }) { riga(y) }
@@ -91,6 +97,31 @@ struct RigaTraccia: View {
                 for n in p.note { riga(CGFloat(37 - 2.2 * Double(min(14, max(0, Scala.grado(t, n).0)))), legata: p.gate == 127 && i < 15) }
             }
         }
+    }
+}
+
+/// Registra dal vivo su questa linea. Mentre batte i quattro colpi mostra il numero.
+struct TastoRec: View {
+    let m: Modello, t: Int
+    var body: some View {
+        let on = m.stato.linea == t, ye = Color.pk
+        Button { m.registraLinea(t) } label: {
+            ZStack {
+                if on { Rectangle().fill(ye) }
+                if on && m.stato.attesa { Text(m.stato.conta > 0 ? "\(m.stato.conta)" : "…").font(.jura(18)).foregroundStyle(Color.fondo) }
+                else { Circle().fill(on ? Color.fondo : ye).frame(width: 13, height: 13) }
+            }.frame(width: 30, height: 30).border(ye.opacity(on ? 1 : 0.5), width: 1.5).frame(maxWidth: .infinity).frame(height: 44)
+        }.buttonStyle(Piatto()).accessibilityLabel(on ? "Smetti di registrare \(Modello.nomi[t])" : "Registra \(Modello.nomi[t])").accessibilityAddTraits(on ? .isSelected : [])
+    }
+}
+struct TastoCancella: View {
+    let m: Modello, t: Int
+    var body: some View {
+        let v = m.vuota(t)
+        Button { m.cancella(t) } label: {
+            Path { p in p.move(to: .init(x: 0, y: 0)); p.addLine(to: .init(x: 12, y: 12)); p.move(to: .init(x: 12, y: 0)); p.addLine(to: .init(x: 0, y: 12)) }
+                .stroke(v ? Color.linea : .lilla, lineWidth: 1.8).frame(width: 12, height: 12).frame(maxWidth: .infinity).frame(height: 44)
+        }.buttonStyle(Piatto()).disabled(v).accessibilityLabel("Svuota \(Modello.nomi[t])")
     }
 }
 
@@ -106,7 +137,7 @@ struct VistaNote: View {
         HStack(spacing: 14) {
             VStack(spacing: 0) {
                 ForEach(0..<3, id: \.self) { i in
-                    Button { m.traccia = i } label: {
+                    Button { m.strumento(i) } label: {
                         Text(Modello.nomi[i]).font(.jura(15)).tracking(2).foregroundStyle(i == t ? Color.fondo : .tracce[i]).padding(.leading, 12)
                             .frame(maxWidth: .infinity, alignment: .leading).frame(height: 44).background(i == t ? Color.tracce[i] : .clear, ignoresSafeAreaEdges: [])
                     }.buttonStyle(Piatto()).accessibilityAddTraits(i == t ? .isSelected : [])
@@ -119,6 +150,7 @@ struct VistaNote: View {
                     Freccia(segno: "+", nome: "Ottava sopra") { m.ottave[t] = min(3, m.ottave[t] + 1) }
                 }
                 HStack(spacing: 0) { ForEach(0..<4, id: \.self) { b in Scelta(testo: "\(b + 1)", scelta: m.battuta == b, colore: .bianco, larga: 35) { m.battuta = b } } }
+                HStack(spacing: 0) { TastoRec(m: m, t: t).frame(width: 44); Text("REGISTRA").font(.jura(11)).lineLimit(1).fixedSize().foregroundStyle(Color.grigio); TastoCancella(m: m, t: t) }
             }.frame(width: 140)
             HStack(spacing: 0) {
                 VStack(spacing: 0) { ForEach((0..<8).reversed(), id: \.self) { r in Text(Scala.nomi[r % 7]).font(.jura(14)).foregroundStyle(r % 7 == 0 ? c : .grigio).frame(maxHeight: .infinity) } }.frame(width: 26)
@@ -173,7 +205,7 @@ struct SceltaSuono: View {
             Freccia(segno: "›", nome: "Suono successivo") { passo(1) }
         }
     }
-    private func passo(_ d: Int) { if t == 3 { m.scegliKit(max(0, m.kit) + d) } else if t == 4 { m.slot = (m.slot + d + 8) % 8 } else { m.programma(t, m.stato.prog[t] + d) } }
+    private func passo(_ d: Int) { if t == 3 { m.scegliKit(max(0, m.kit) + d) } else if t == 4 { m.campione((m.slot + d + 8) % 8) } else { m.programma(t, m.stato.prog[t] + d) } }
 }
 
 // MARK: DRUM KIT
@@ -294,7 +326,13 @@ struct VistaSampler: View {
                     Text(info(c)).foregroundStyle(Color.lilla).monospacedDigit()
                 }.frame(height: 28)
                 Spacer(minLength: 0)
-                Canvas { g, s in onda(&g, s, c) }.frame(width: 532, height: 100).accessibilityLabel("Forma d'onda")
+                Canvas { g, s in onda(&g, s, c) }.frame(width: 532, height: 74).accessibilityLabel("Forma d'onda")
+                Spacer(minLength: 0)
+                HStack(spacing: 12) {                   // come si suona
+                    Tastiera().stroke(Color.or, lineWidth: 1.5).frame(width: 30, height: 20)
+                    Text(guida(c)).font(.jura(13)).foregroundStyle(Color.bianco).lineSpacing(1).frame(maxWidth: .infinity, alignment: .leading)
+                    if c.pieno { Text("REGISTRA NEL SEQ").font(.jura(11)).lineLimit(1).fixedSize().foregroundStyle(Color.grigio); TastoRec(m: m, t: 4).frame(width: 44) }
+                }.frame(height: 44)
                 Spacer(minLength: 0)
                 HStack(spacing: 16) {
                     Manopola(nome: "INIZIO", colore: c.pieno ? .bianco : .grigio, valore: c.a, da: 0, a: 99, testo: "\(c.a)", misura: 38) { v in m.regolaCampione { $0.a = min(v, $0.b - 1) } }
@@ -311,6 +349,11 @@ struct VistaSampler: View {
                 }
             }.frame(width: 532)
         }
+    }
+    private func guida(_ c: Campione) -> String {
+        if m.registra { return "Canta o suona vicino al telefono. Poi premi FERMA." }
+        if m.stato.linea == 4 { return m.stato.attesa ? "Quattro colpi, poi suona i tasti dell'FM-1." : "Suona i tasti dell'FM-1: sto scrivendo nel sequencer." }
+        return c.pieno ? "Suonalo con i tasti dell'FM-1: il Do lo fa sentire com'è, gli altri lo intonano." : "Premi REGISTRA e canta qualcosa. Poi lo suoni con i tasti dell'FM-1."
     }
     private func info(_ c: Campione) -> String {
         func s(_ x: Double) -> String { String(format: "%.1f", x).replacingOccurrences(of: ".", with: ",") }
@@ -338,14 +381,21 @@ struct VistaSampler: View {
     }
 }
 
-// MARK: SUONA
+// MARK: PAD
 
-struct VistaSuona: View {
+struct VistaPad: View {
     let m: Modello
     @State private var giu: Set<Int> = []
     var body: some View {
         let t = m.sorgente, c = Color.tracce[t], righe = t == 4 ? 2 : 3
         HStack(spacing: 24) {
+            VStack(spacing: 6) {
+            HStack(spacing: 10) {                       // in due: il telefono e l'FM-1, ognuno il suo strumento
+                (Text("Tocca i pad: suoni ").foregroundStyle(Color.lilla) + Text(Modello.nomi[t]).foregroundStyle(c)
+                    + Text(m.stato.tasti == t ? ", lo stesso dei tasti dell'FM-1." : ". Intanto con i tasti dell'FM-1 suoni ").foregroundStyle(Color.lilla)
+                    + Text(m.stato.tasti == t ? "" : Modello.nomi[m.stato.tasti]).foregroundStyle(Color.tracce[m.stato.tasti])).font(.jura(13)).lineLimit(1).minimumScaleFactor(0.7).frame(maxWidth: .infinity, alignment: .leading)
+                TastoRec(m: m, t: t).frame(width: 44)
+            }.frame(height: 36)
             VStack(spacing: 8) {
                 ForEach(0..<righe, id: \.self) { r in
                     HStack(spacing: 8) {
@@ -359,7 +409,8 @@ struct VistaSuona: View {
                         }
                     }
                 }
-            }.overlay(Dita(colonne: 4, righe: righe, spazio: 8, giu: premi, su: lascia).id(t).accessibilityHidden(true)).frame(width: 516)
+            }.overlay(Dita(colonne: 4, righe: righe, spazio: 8, giu: premi, su: lascia).id(t).accessibilityHidden(true))
+            }.frame(width: 516)
             VStack(spacing: 0) {
                 HStack(spacing: 0) {
                     Freccia(segno: "‹", nome: "Traccia precedente") { m.sorgente = (t + 4) % 5 }
@@ -375,7 +426,7 @@ struct VistaSuona: View {
                     }
                 }
                 Spacer(minLength: 0)
-                if t == 4 { Text(m.campioni[m.slot].pieno ? "I pad suonano gli otto campioni. L'intonazione si regola in SAMPLER." : "Registra un campione in SAMPLER.").font(.jura(13)).foregroundStyle(Color.lilla).multilineTextAlignment(.center) }
+                if t == 4 { Text(m.campioni[m.slot].pieno ? "Un pad per ogni campione. Con i tasti dell'FM-1 suoni quello scelto, intonato." : "Registra un campione in SAMPLER.").font(.jura(13)).foregroundStyle(Color.lilla).multilineTextAlignment(.center) }
                 else {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible())], spacing: 18) {
                         ForEach(manopole, id: \.0) { q in
@@ -425,4 +476,44 @@ struct Barre: Shape {               // il quadrato piatto che si riempie a stris
     var alta: Double
     var animatableData: Double { get { alta } set { alta = newValue } }
     func path(in r: CGRect) -> Path { Path { p in var y = r.maxY; while y > r.maxY - r.height * alta { p.addRect(CGRect(x: r.minX, y: max(r.minY, y - 4), width: r.width, height: min(4, y - r.minY))); y -= 6 } } }
+}
+
+// MARK: MIXER
+
+struct VistaMixer: View {
+    let m: Modello
+    var body: some View { HStack(spacing: 14) { ForEach(0..<5, id: \.self) { t in Canale(m: m, t: t) } } }
+}
+
+struct Canale: View {               // il volume si trascina su e giù; dentro, a strisce, quanto suona
+    let m: Modello, t: Int
+    @State private var partenza: Int?
+    var body: some View {
+        let c = Color.tracce[t], muta = m.stato.muti >> t & 1 == 1, v = m.volume(t), mia = m.stato.tasti == t
+        VStack(spacing: 8) {
+            Button { m.tasti(t) } label: {
+                HStack(spacing: 6) { Text(Modello.nomi[t]).font(.jura(14)).tracking(1.5); if mia { Tastiera().stroke(Color.fondo, lineWidth: 1).frame(width: 16, height: 10) } }
+                    .lineLimit(1).foregroundStyle(mia ? Color.fondo : c).frame(maxWidth: .infinity).frame(height: 36).background(mia ? c : .clear, ignoresSafeAreaEdges: [])
+            }.buttonStyle(Piatto()).accessibilityHint("La suonano i tasti dell'FM-1")
+            GeometryReader { g in
+                let h = g.size.height, y = h * (1 - CGFloat(v) / 127)
+                ZStack(alignment: .top) {
+                    Rectangle().fill(c.opacity(0.10)).frame(height: h - y).offset(y: y)
+                    Barre(alta: m.stato.suona || m.stato.picchi[t] > 0 ? Double(m.stato.picchi[t]) / 127 : 0).fill(c.opacity(0.75)).frame(width: 34).animation(.linear(duration: 0.09), value: m.stato.picchi[t])
+                    Rectangle().fill(Color.lineaForte).frame(width: 14, height: 1.5).frame(maxWidth: .infinity, alignment: .trailing).offset(y: h * (1 - 100.0 / 127))      // 100: com'è
+                    Rectangle().fill(Color.bianco).frame(height: 4).offset(y: min(h - 4, max(0, y - 2)))
+                    Text("\(v)").font(.jura(26, leggero: true)).monospacedDigit().foregroundStyle(Color.bianco).padding(.leading, 8).frame(maxWidth: .infinity, alignment: .leading).offset(y: y > h - 40 ? y - 36 : y + 6)
+                }.frame(width: g.size.width, height: h, alignment: .top).border(c.opacity(0.6), width: 1.5).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 2).onChanged { q in
+                        let p = partenza ?? v; partenza = p
+                        m.volume(t, p - Int((q.translation.height / h * 127).rounded()))
+                    }.onEnded { _ in partenza = nil })
+                    .simultaneousGesture(TapGesture(count: 2).onEnded { m.volume(t, 100) })
+            }
+            .accessibilityElement().accessibilityLabel("Volume \(Modello.nomi[t])").accessibilityValue("\(v)").accessibilityAdjustableAction { m.volume(t, v + ($0 == .increment ? 6 : -6)) }
+            Button { m.muto(t) } label: {
+                Text("MUTO").font(.jura(13)).tracking(2).foregroundStyle(muta ? Color.fondo : c).frame(maxWidth: .infinity).frame(height: 44).background(muta ? c : .clear, ignoresSafeAreaEdges: []).border(c, width: 1.5)
+            }.buttonStyle(Piatto()).accessibilityAddTraits(muta ? .isSelected : [])
+        }.opacity(muta ? 0.5 : 1)
+    }
 }

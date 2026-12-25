@@ -92,19 +92,22 @@ static int32_t smp_room(uint32_t slot, uint32_t len)   /* the first free run of 
 }
 
 /* ---- the fifth track: a slot per sixteenth, four bars at most, on the sequencer's beat; its mix */
-#define SMT_MAGIC 0x31544D53u                   /* "SMT1" */
-typedef struct { uint32_t magic; uint8_t len, lvl, cho, dly, rev, mute, pad[2]; uint8_t st[SMP_STEPS]; } smptrk_t;   /* st: slot + 1, 0 none */
+#define SMT_MAGIC 0x32544D53u                   /* "SMT2" */
+#define SMT_MAGIC1 0x31544D53u                  /* "SMT1": without the pitches */
+typedef struct { uint32_t magic; uint8_t len, lvl, cho, dly, rev, mute, pad[2]; uint8_t st[SMP_STEPS]; int8_t pit[SMP_STEPS]; } smptrk_t;   /* st: slot + 1, 0 none; pit: semitones (played on the keys) */
+_Static_assert(sizeof(smptrk_t) <= 256u, "the end of a pattern slot");
 static smptrk_t smt, smt_q;                     /* the working pattern's, the next pattern's (with pat_q) */
 static smptrk_t smt_old, smt_clip;              /* the one a save waits with (pat_old), MEMORY's COPY */
 static void smt_init(smptrk_t *t) { memset(t, 0, sizeof *t); t->magic = SMT_MAGIC; t->len = 64; t->lvl = 100; }
 static void smt_fix(smptrk_t *t)
 {
     uint32_t i;
+    if (t->magic == SMT_MAGIC1) { t->magic = SMT_MAGIC; memset(t->pit, 0, sizeof t->pit); }
     if (t->magic != SMT_MAGIC) { smt_init(t); return; }
     if (t->len != 16u && t->len != 32u && t->len != 48u) t->len = 64;
     if (t->lvl > 127u) t->lvl = 127;
     t->cho &= 127u; t->dly &= 127u; t->rev &= 127u; t->mute = t->mute ? 1 : 0;
-    for (i = 0; i < SMP_STEPS; i++) if (t->st[i] > SMP_N) t->st[i] = 0;
+    for (i = 0; i < SMP_STEPS; i++) { if (t->st[i] > SMP_N) t->st[i] = 0; if (!t->st[i] || t->pit[i] > 36 || t->pit[i] < -36) t->pit[i] = 0; }
 }
 
 /* ---- its voices (ISR). Two sound at once, two more only fade: a new hit never cuts one dead */

@@ -724,6 +724,25 @@ static void take_check(void)                    /* the take is over: keys up and
  * heard, on top of what is there; when it is let go its length is written: a fraction of the step, or ties on, up to
  * the next note this recording started (legato) */
 static uint32_t dirty_tags, dirty_steps;        /* (defined below, with the others) */
+/* the sampler's track: a hit (its slot, its semitones) on the nearest sixteenth */
+static uint32_t rec_smp;                        /* it records */
+static void smp_rec(uint32_t slot, int32_t semi)
+{
+    uint32_t s = 0, len = smt.len ? smt.len : SMP_STEPS, q = quarter_len(), w = q / 4u;
+    if (!rec_smp || !ctl_seq_run || slot >= SMP_N || !smpd.s[slot].len) return;
+    if (w > 8820u) w = 8820u;
+    fm1_irq_off();                              /* (the ISR moves the step under us) */
+    if (ctl_count) {                            /* counting in: only what falls just before the 1 is the 1's */
+        if (count_left || seq_beat_cnt + w < q) { fm1_irq_on(); return; }
+        ctl_smt_skip = 1u;
+    } else {
+        s = ui_smt_pos;
+        if (ui_smt_frac >= 64u) { s = (s + 1u) % len; ctl_smt_skip = s + 1u; }
+    }
+    smt.st[s % SMP_STEPS] = (uint8_t)(slot + 1u); smt.pit[s % SMP_STEPS] = (int8_t)clampi(semi, -36, 36);
+    fm1_irq_on();
+    pat_edited = 1;
+}
 static void rec_wait_check(void)                /* REC waits for a track's bar: there it is */
 {
     uint32_t w = rec_wait - 1u;
@@ -1090,10 +1109,15 @@ static void layer_knob(knob_view_t *k, uint32_t i)
     }
 }
 
+static uint32_t req_page;                       /* (defined below) */
+#include "obv_instr.h"                          /* (NOTTURNO) the INSTRUMENT page */
+
 /* (ITALO) NOTTURNO: which pages have a drawing (obv_nt.h); the rest, and every layer, keep the panel */
 static int32_t nt_scene_of(uint32_t pg)
 {
-    if (layer || seq_shown() || rec || SMK_PAD_HELD) return -1;
+    if (layer || seq_shown() || SMK_PAD_HELD) return -1;
+    if (pg == PG_INSTR) return NT_NSCENE;       /* (its own drawing: obv_instr.h) */
+    if (rec) return -1;
     switch (pg) {
     case PG_PERFORM: return NT_PERFORM;
     case PG_OSC1: return NT_OSC;
@@ -1116,6 +1140,7 @@ static void draw_scene(void)                    /* the drawing, from the page's 
 {
     int32_t v[4], i, sc = nt_scene_of(page);
     const page_t *pg = &PAGE[page];
+    if (sc == NT_NSCENE) { ins_live(); return; }
     for (i = 0; i < 4; i++) { int32_t p = pg->p[i]; v[i] = p >= 0 ? (int32_t)ed_patch((uint32_t)p)->v[p] : 0; }
     if (sc >= 0) nt_scene((uint32_t)sc, v, fm1_ms);
 }
@@ -1163,6 +1188,7 @@ static void draw_page(void)
     knob_view_t k[4];
     uint32_t i;
     const page_t *pg = &PAGE[page];
+    if (page == PG_INSTR && nt_on()) { ins_draw(); return; }
     for (i = 0; i < 4u; i++) {
         int32_t p = pg->p[i];
         k[i].present = 0;
@@ -2177,7 +2203,7 @@ static void draw_seq_knobs(void)
 static uint32_t dirty_hdr = 1, dirty_page = 1, dirty_tags = 1, dirty_steps = 1;
 static uint32_t keys_prev, idle_ok;
 static volatile uint32_t clk_n, clk_t0, clk_last, ext_clk;   /* (midi_rt, in TIMER5)*/
-static uint32_t rm_keys, rm_slot;               /* (NOTTURNO) 1: the keys play the sampler (obv_remote.h), its slot */
+static uint32_t rm_keys, rm_slot = 0;           /* (NOTTURNO) 1: the keys play the sampler (obv_remote.h), its slot */
 static uint8_t held_key[27], key_step[27], held_part[27];   /* held_part: the track the key's note began on */
 static int notes_shown(void) { return seq_shown() || rec; }   /* the only screens a note changes */
 
@@ -2237,12 +2263,15 @@ static void keys_in(uint32_t notes_only)
             else if (rm_keys) {             /* (NOTTURNO) the keys on the sampler: its chosen sound, pitched from C4 */
                 key_step[k] = 4u;
                 smp_ask(rm_slot, KEY_VEL(k), clampi((int32_t)held_key[k] - 60, -36, 36), 0);
+                smp_rec(rm_slot, clampi((int32_t)held_key[k] - 60, -36, 36));
+                ins_key();
                 continue;
             }
             else {
                 midi_send(0x90u | MIDI_OUT_CH, held_key[k], KEY_VEL(k));
                 held_part[k] = (uint8_t)(seq_trk % NTRK);
                 note_in(1, held_key[k], KEY_VEL(k), held_part[k]);
+                ins_key();
                 if (notes_shown()) dirty_steps = dirty_page = 1;
                 continue;
             }
@@ -2403,6 +2432,20 @@ static void trk_launch(uint32_t t)              /* start / stop on the next bar 
     say(msg);
     dirty_steps = dirty_tags = 1;
 }
+/* (NOTTURNO) an instrument for the keys: a track, or 4 = the sampler; its page comes up */
+static void trk_pick(uint32_t t)
+{
+    if (t == IT && SMP_ON) {
+        if (rec) { rec = REC_OFF; rec_wait = 0; }
+        rm_keys = 1; step_held = -1; audition_off(); entry_reset();
+        dirty_page = dirty_steps = dirty_tags = dirty_hdr = 1;
+    } else {
+        rec_smp = 0;
+        trk_select(t);
+    }
+    ins_show();
+}
+static uint32_t rec_count_in;                   /* the app's REC from a standstill: always a bar of clicks first */
 /* REC lit + GLO held + key 1-4: that track records (Ableton's session record). Playing: from now; stopped or starting:
  * it starts (stopped transport: at once, from the top, with the count-in) and records from its start on the bar.
  * Its own pad again: the take ends, the track plays on, REC stays armed (REC itself switches it off). Another track's pad: the recording moves there. */
@@ -2427,7 +2470,7 @@ static void trk_record(uint32_t t)
     if (!will) ctl_trk_req ^= 1u << t;          /* stopped, or stopping on the bar: it plays (again) */
     if (!ctl_seq_run) {                         /* as PLAY with REC armed */
         rec_begin();
-        ctl_count = set.click % NCLICK == CLICK_COUNT;
+        ctl_count = rec_count_in || set.click % NCLICK == CLICK_COUNT;
         ctl_seq_restart = 1; ctl_seq_run = 1;
         scat(msg, " RECORDING");
     } else if (trk_pending() >> t & 1u) {       /* starts on the bar: REC with it */
@@ -2453,6 +2496,31 @@ static void trk_clear(void)
     memset(rec_open, 0, sizeof rec_open);
     m[0] = 0; scat(m, "TRACK "); m[6] = TRK_L[seq_trk % NTRK]; m[7] = 0; scat(m, " CLEARED"); say(m);
     dirty_tags = dirty_steps = dirty_page = 1;
+}
+static void line_clear(uint32_t t)             /* (NOTTURNO) track t emptied, its recorded knobs too; 4: the sampler's steps */
+{
+    uint32_t n;
+    if (t >= NTRK) { fm1_irq_off(); memset(smt.st, 0, sizeof smt.st); memset(smt.pit, 0, sizeof smt.pit); fm1_irq_on(); }
+    else {
+        undo_save();
+        for (n = 0; n < SEQ_STEPS && n < pat.trk[t].len; n++) step_clear(seq_step(t, n));
+        for (n = 0; n < NLANE; n++) lane_clear(&pat.lane[t][n]);
+        if (seq_trk == t) memset(rec_open, 0, sizeof rec_open);
+    }
+    pat_edited = 1; dirty_tags = dirty_steps = dirty_page = 1;
+}
+/* line t (4: the sampler) starts or stops recording what the keys and the app's pads play. From a standstill: a bar
+ * of clicks, then the 1; playing: from now */
+static void line_rec(uint32_t t, uint32_t on)
+{
+    if (!on) { rec = REC_OFF; rec_wait = 0; rec_smp = 0; memset(rec_open, 0, sizeof rec_open); dirty_page = dirty_tags = dirty_steps = 1; return; }
+    trk_pick(t);
+    if (t >= NTRK) {
+        if (rec_smp) return;
+        rec_smp = 1;
+        if (!ctl_seq_run) { ctl_count = 1; ctl_seq_restart = 1; ctl_seq_run = 1; }
+    } else if (rec != REC_ON) { rec_count_in = 1; trk_record(t); rec_count_in = 0; }
+    dirty_page = dirty_tags = dirty_steps = 1;
 }
 #include "obv_link.h"                          /* (3.4) VIBE LINK: the FM-1 as the VIBE's controller */
 #include "obv_backup.h"                        /* (3.5) the backup page: programs, patterns, settings to a file and back */
@@ -2723,7 +2791,8 @@ static void app_main(void)
 #if BOARD_SMK37
         smk_buttons(b, &dirty_steps);           /* FADER BANK, < > */
 #endif
-        ctl_click = set.click % NCLICK == CLICK_ON || (rec == REC_ON && set.click % NCLICK != CLICK_OFF);
+        if (rec_smp && !ctl_seq_run) { rec_smp = 0; dirty_page = 1; }
+        ctl_click = set.click % NCLICK == CLICK_ON || ((rec == REC_ON || rec_smp) && set.click % NCLICK != CLICK_OFF);
         if (b & (3u << BTN_OCT_DOWN)) {
             if (layer == L_EDIT) {              /* EDIT + OCT- / OCT+: undo / redo (one level: a swap) */
                 if (undo_ok) { pattern_t tmp = pat; pat = undo_pat; undo_pat = tmp; pat_edited = 1; say(b & (1u << BTN_OCT_DOWN) ? "UNDO" : "REDO"); }
@@ -2753,7 +2822,7 @@ static void app_main(void)
                 static const char *const MR[7] = {"LEVEL", "PAN", "SEND CHORUS", "SEND DELAY", "SEND REVERB", "SEND DRIVE", "MASTER"};
                 mix_row = (mix_row + 1u) % 7u; say(MR[mix_row]); dirty_page = dirty_steps = 1;
             }
-            else np = PG_PERFORM;
+            else { np = PG_PERFORM; ins_pin = 1; }   /* (the road stays until another instrument is chosen) */
         }
         if (b & ((1u << BTN_ENV) | (1u << BTN_LFO) | (1u << BTN_ARP)) && layer_lock) {   /* (another button lets a lock go) */
             layer = L_NONE; layer_lock = 0; b &= ~((1u << BTN_ENV) | (1u << BTN_LFO) | (1u << BTN_ARP));
@@ -2777,13 +2846,14 @@ static void app_main(void)
         }
         if (b & (1u << BTN_REC)) { rec_down = 1; rec_down_t = fm1_ms; }   /* REC acts when let go; held 1.2 s it clears the track */
         if (rec_down && fm1_ms - rec_down_t > 1200u) {
-            trk_clear();
+            if (rm_keys) { line_clear(IT); say("SAMPLER CLEARED"); } else trk_clear();
             rec_down = 0;
             leds_q = 0xFFFFFFFFu;
         }
         if (rel & (1u << BTN_REC) && rec_down) {
             if (fm1_ms - rec_down_t < 500u) {   /* a press: playing, record now / stop recording; stopped, arm */
-                if (rec) rec = REC_OFF;
+                if (rm_keys) { rec = REC_OFF; line_rec(IT, !rec_smp); }   /* (NOTTURNO: the sampler's line) */
+                else if (rec) rec = REC_OFF;
                 else if (ctl_seq_run) { rec = REC_ON; undo_save(); }
                 else rec = REC_READY;
                 memset(rec_open, 0, sizeof rec_open);
@@ -2802,7 +2872,10 @@ static void app_main(void)
         fx_sync();
         rec_wait_check();
         if (req_page) { np = req_page - 1u; req_page = 0; if (np == page) dirty_page = dirty_steps = dirty_tags = 1; }
+        if (rm_keys && np != page && np > PG_PERFORM && np <= PG_ARP) np = PG_INSTR;   /* (the sampler has no oscillators: its own page) */
+        if (page == PG_INSTR && np == page && !rm_keys && !ins_rec() && fm1_ms - ins_t > 60000u) { np = PG_PERFORM; ins_pin = 0; }   /* a minute untouched: the road */
         if (np != page) {
+            if (np == PG_INSTR) ins_poke();
             if (layer_lock) { layer = L_NONE; layer_lock = 0; }
             if (is_seq_page(np) != is_seq_page(page)) {   /* into / out of the full-screen sequencer: all new */
                 lcd_fill(0, 0, 240, 240, C_PANEL);
@@ -2819,12 +2892,15 @@ static void app_main(void)
         if ((e = link_enc_take(ENC_PRESETS)) != 0 && is_seq_page(page) && seq_view == SV_SLOTS && !layer) {   /* MEMORY: PRESETS = the slot */
             mem_turn(e, 0);
             dirty_page = dirty_steps = 1;
+        } else if (e && rm_keys && !layer) {    /* the sampler: which sample */
+            ins_slot(e > 0 ? 1 : -1); ins_show();
         } else if (e) {                         /* the chosen track's sound */
+            ins_poke();
             trk_load(seq_trk, (uint32_t)((int32_t)trk_prog[seq_trk % NTRK] + e + (int32_t)NPROG * 4) % NPROG);
             dirty_hdr = dirty_page = dirty_tags = dirty_steps = 1;
         }
         if ((e = link_enc_take(ENC_ALGORITHM)) != 0) {   /* ALGORITHM: the track A-D (as sloopDX) */
-            trk_select((uint32_t)clampi((int32_t)seq_trk + (e > 0 ? 1 : -1), 0, NTRK - 1));
+            trk_pick((uint32_t)clampi((int32_t)ins_track() + (e > 0 ? 1 : -1), 0, SMP_ON && !is_seq_page(page) ? NTRK : NTRK - 1));   /* (NOTTURNO: after D the sampler) */
         }
         if ((e = link_enc_take(ENC_SELECT)) != 0) {   /* SELECT (VIBE's DATA): STEPS the bar, the sequencer's other views and
                                                  * the MIXER the next pattern (on the bar), else the tempo */
@@ -2845,6 +2921,9 @@ static void app_main(void)
                 uint32_t from = pat_queue ? pat_queue - 1u : set.pat;
                 pat_go((from + (e > 0 ? 1u : NPAT - 1u)) % NPAT);
                 dirty_hdr = dirty_page = dirty_steps = 1;
+            } else if (page == PG_INSTR && !layer && !SMK_PAD_HELD) {
+                ins_select(e);
+                dirty_page = 1;
             } else {
                 set.tempo = (uint8_t)clampi(set.tempo + e, 40, 240); ctl_tempo = set.tempo;
                 set_dirty = 1; set_t = fm1_ms;
@@ -2857,7 +2936,9 @@ static void app_main(void)
             int32_t p = PAGE[page].p[k];
             if ((e = link_enc_take(ENC_KNOB1 + k)) == 0) continue;
             if (e > 1 || e < -1) e *= 3;        /* a fast turn goes further */
-            if (page == PG_MIXER && !layer) {  /* the mixer: track k's LEVEL / PAN / SEND */
+            if (page == PG_INSTR && !layer && !SMK_PAD_HELD) { ins_turn(k, e); if (!rm_keys) dirty_hdr = 1; }
+            else if (page == PG_PERFORM && rm_keys && !layer) ins_show();   /* (the road's knobs are a synth's: the sampler's page) */
+            else if (page == PG_MIXER && !layer) {  /* the mixer: track k's LEVEL / PAN / SEND */
                 if (mix_row == 6u) {            /* (VIBE) MASTER */
                     if (k == 0) set.m_vol = (uint8_t)clampi((int32_t)set.m_vol + e, 0, 127);
                     else if (k == 1) set.m_dj = (uint8_t)clampi((int32_t)set.m_dj + e, 0, 128);
@@ -2965,10 +3046,11 @@ static void app_main(void)
                     if (st->note[k] >= base && st->note[k] < base + 27u) lit |= 1u << (st->note[k] - base);
             }
         }
+        if (rm_keys && !steps_on() && layer != L_GLO) lit |= fm1_in.notes & 0x7FFFFFFu;   /* (NOTTURNO: the sampler's keys) */
         if (ui_seq_beat != beat_seen) { beat_seen = ui_seq_beat; beat_t = fm1_ms; }
         {
             uint32_t play_on = ctl_seq_run && fm1_ms - beat_t < 90u;   /* PLAY flashes on the beat */
-            uint32_t rec_on = rec == REC_ON || (rec == REC_READY && (fm1_ms / 250u) & 1u);
+            uint32_t rec_on = rec == REC_ON || rec_smp || (rec == REC_READY && (fm1_ms / 250u) & 1u);
             uint32_t pg = steps_on();
             uint32_t on = pg ? seq_pg[seq_trk] > 0u : set.oct < 0, up2 = pg ? seq_pg[seq_trk] + 1u < seq_pages(seq_trk) : set.oct > 0;
             lit |= (play_on << 27) | ((uint32_t)(ed_patch(P_ARP_MODE)->v[P_ARP_MODE] != 0) << 28) | (on << 29) | (up2 << 30) | (rec_on << 31);
@@ -3017,6 +3099,11 @@ static void app_main(void)
                 lcd_fill(0, 0, 240, 240, nn ? NT_BG : C_PANEL);
                 dirty_hdr = dirty_page = dirty_steps = dirty_tags = 1; hints_key = leds_q = 0xFFFFFFFFu; scope_state = 1; t_scope = 0;
             }
+        }
+        if (page == PG_INSTR) {                 /* (its title: REC, the count-in) */
+            static uint32_t rk;
+            uint32_t k2 = ins_rec() | (uint32_t)rec_wait << 1 | ui_seq_count << 4;
+            if (k2 != rk) { rk = k2; dirty_page = 1; }
         }
         if (nt_on()) {                          /* the title and the corners when they change, the drawing ~20 times a second */
             static uint32_t t_scene;

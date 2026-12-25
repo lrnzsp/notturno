@@ -4,7 +4,7 @@ import Foundation
 
 enum Cmd: UInt8 {
     case hello = 0x10, state, getSteps, setSteps, getMeta, setMeta, getPatch, setParam, loadProg, progName, play, tempo, pattern, mute, level, keys, note, save
-    case smpDir, smpSet, smpBegin, smpData, smpEnd, smpDel, smpPlay, smtGet, smtSet, smtMix, smpPeaks
+    case smpDir, smpSet, smpBegin, smpData, smpEnd, smpDel, smpPlay, smtGet, smtSet, smtMix, smpPeaks, rec, clear, smtPit
 }
 
 enum Esito: UInt8 { case ok = 0, bad, busy, full, flash }
@@ -97,7 +97,10 @@ struct Stato: Equatable {
     var muti = 0, solo = 0, accese = 15
     var prog = [0, 0, 0, 0], livelli = [100, 100, 100, 100]
     var hPassi = [0, 0, 0, 0], hSuono = [0, 0, 0, 0], hTraccia = 0, hCampioni = 0
-    var cpu = 0, picchi = [0, 0, 0, 0, 0]
+    var cpu = 0, picchi = [0, 0, 0, 0, 0]       // (127 = 0 dBFS, legge quadratica)
+    var linea = -1, attesa = false, conta = 0   // la traccia che registra (4: il campionatore), se aspetta l'uno, la battuta a vuoto 1...4
+    var slot = 0, mixSmp = [100, 0, 0, 0]       // il campione sotto i tasti; volume e mandate del campionatore
+    var nuovo = false                           // il firmware sa registrare una linea
     static let byte = 1 + 2 + 2 + 2 + 1 + 3 + 4 + 4 + 8 + 8 + 2 + 2 + 2 + 5
 
     init() {}
@@ -116,7 +119,22 @@ struct Stato: Equatable {
         hPassi = (0..<4).map { _ in u14() }; hSuono = (0..<4).map { _ in u14() }
         hTraccia = u14(); hCampioni = u14(); cpu = u14()
         picchi = (0..<5).map { _ in u7() }
+        guard d.count >= Stato.byte + 7 else { return }
+        let r = u7(); linea = (r & 7) - 1; attesa = r & 8 != 0; conta = u7()
+        slot = u7(); mixSmp = (0..<4).map { _ in u7() }; nuovo = true
     }
+}
+
+/// La traccia del campionatore: per ogni sedicesimo lo slot (o -1) e i semitoni con cui è stato suonato.
+struct Colpi: Equatable {
+    var slot = [Int](repeating: -1, count: 64), toni = [Int](repeating: 0, count: 64)
+    init() {}
+    init?(_ v: [UInt8]) {
+        guard v.count >= 76 else { return nil }
+        slot = v[12..<76].map { $0 >= 1 && $0 <= 8 ? Int($0) - 1 : -1 }
+        if v.count >= 140 { toni = v[76..<140].map { Int(Int8(bitPattern: $0)) } }
+    }
+    var vuoti: Bool { slot.allSatisfy { $0 < 0 } }
 }
 
 struct Campione: Equatable {        // una riga della directory del campionatore

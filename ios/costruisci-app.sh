@@ -17,7 +17,7 @@ for ((i = 0; i < 2700; i++)); do
       D=$(xcrun simctl list devices available | grep -E "iPhone" | tail -1 | grep -oE "[0-9A-F-]{36}")
       xcrun simctl boot "$D" 2>/dev/null; xcrun simctl bootstatus "$D" >/dev/null 2>&1
       xcrun simctl install "$D" /tmp/notturno-app/Build/Products/Release-iphonesimulator/Notturno.app > foto/log.txt 2>&1
-      for v in SEQ NOTE DRUM SMP SUONA VIVO; do
+      for v in SEQ NOTE DRUM SMP PAD MIXER VIVO; do
         xcrun simctl terminate "$D" it.nuovaonda.notturno 2>/dev/null
         xcrun simctl launch "$D" it.nuovaonda.notturno -vista $v >> foto/log.txt 2>&1
         sleep 4; xcrun simctl io "$D" screenshot "foto/$v.png" >> foto/log.txt 2>&1

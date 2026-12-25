@@ -4,7 +4,7 @@
 import Foundation
 import Observation
 
-enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM KIT", smp = "SAMPLER", suona = "SUONA" }
+enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM", smp = "SAMPLER", pad = "PAD", mixer = "MIXER" }
 
 @MainActor @Observable final class Modello {
     static let nomi = ["BASS", "SYNTH 1", "SYNTH 2", "DRUM KIT", "SAMPLER"]
@@ -18,15 +18,16 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
     private(set) var suoni = [[UInt8]](repeating: .init(repeating: 64, count: 78), count: 4)
     private(set) var campioni = [Campione](repeating: Campione(), count: 8)
     private(set) var onde = [[UInt8]](repeating: [], count: 8)
-    private(set) var colpi = [Int](repeating: -1, count: 64)     // la traccia del campionatore: uno slot o -1
+    private(set) var colpi = Colpi()            // la traccia del campionatore
     private(set) var programmi = [String](repeating: "", count: 99)
 
     // l'app
-    var vista = Vista.seq
+    private(set) var vista = Vista.seq
     var battuta = 0
-    var traccia = 1
-    var sorgente = 2
-    var slot = 0
+    private(set) var traccia = 1                // lo strumento della pagina NOTE
+    var sorgente = 2                            // quello dei pad
+    private(set) var slot = 0
+    private(set) var cancellata: Int?           // la linea appena svuotata: si può ancora riavere
     var ottave = [0, 0, 0]
     var senzaFM1 = false
     var messaggio = ""
@@ -46,6 +47,9 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
     @ObservationIgnored private var colpiDaMandare = false
     @ObservationIgnored private var manopole: [Int: UInt8] = [:]            // traccia * 128 + parametro -> valore
     @ObservationIgnored private var regolazioni: Set<Int> = []
+    @ObservationIgnored private var sceltoQui = Date.distantPast
+    @ObservationIgnored private var volumi: Set<Int> = []
+    @ObservationIgnored private var copia: (passi: [Passo], colpi: Colpi)?
     @ObservationIgnored private var letti = Stato()
     @ObservationIgnored private var rileggi = true
     @ObservationIgnored private var adottaP: Set<Int> = []
@@ -59,7 +63,7 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
     init() {
         if let d = UserDefaults.standard.data(forKey: "batterie"), let b = try? JSONDecoder().decode([Int: Batteria].self, from: d) { batterie = b }
         if let v = UserDefaults.standard.string(forKey: "vista"), v != "VIVO" {
-            senza(); vista = ["NOTE": .note, "DRUM": .drum, "SMP": .smp, "SUONA": .suona][v] ?? .seq
+            senza(); vista = ["NOTE": .note, "DRUM": .drum, "SMP": .smp, "PAD": .pad, "MIXER": .mixer][v] ?? .seq
         }
         filo.cambiata = { [weak self] p in
             guard let self else { return }
@@ -68,11 +72,11 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
         }
     }
 
-    /// Senza FM-1: un pattern d'esempio, per guardare l'app (e per le foto: -vista SEQ|NOTE|DRUM|SMP|SUONA).
+    /// Senza FM-1: un pattern d'esempio, per guardare l'app (e per le foto: -vista SEQ|NOTE|DRUM|SMP|PAD|MIXER).
     func senza() {
         senzaFM1 = true
         for (i, n) in [(0, "PAWN ARP"), (8, "NIGHT BASS"), (3, "TRAVEL PAD"), (15, "ITALO KIT")] { programmi[i] = n }
-        stato.tempo = 118; stato.prog = [8, 0, 3, 15]; stato.tasti = 1
+        stato.tempo = 118; stato.prog = [8, 0, 3, 15]; stato.tasti = 1; stato.livelli = [104, 88, 80, 96]
         suoni[3][Int(Param.mode.rawValue)] = Proto.modoDrum; suoni[3][Int(Param.kit.rawValue)] = 0
         batterie[0] = Batteria(); passi[3] = Batteria().passi
         for (b, r) in [0, 5, 3, 6].enumerated() {
@@ -80,7 +84,7 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
             for (j, k) in [0, 3, 6, 8, 11, 14].enumerated() { passi[1][b * 16 + k] = Passo(note: [Scala.midi(1, [r, r + 2, r + 4][j % 3] % 8)]) }
             for i in 0..<8 { passi[2][b * 16 + i] = Passo(note: [r, r + 2, r + 4].map { Scala.midi(2, $0 % 7) }.sorted(), gate: i < 7 ? 127 : 60) }
         }
-        for (i, k) in [(0, 0), (10, 1), (26, 1), (32, 0), (42, 1), (58, 0)] { colpi[i] = k }
+        for (i, k) in [(0, 0), (10, 1), (26, 1), (32, 0), (42, 1), (58, 0)] { colpi.slot[i] = k }; colpi.toni[26] = 5; colpi.toni[42] = 5
         for (i, n) in ["VOCE AH", "VOCE OH"].enumerated() {
             campioni[i].len = 15000 + i * 3000; campioni[i].nome = n
             onde[i] = (0..<120).map { k -> UInt8 in
@@ -96,7 +100,7 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
     // MARK: il giro
 
     private func ricomincia() {
-        azioni = []; daMandare = [:]; metaDaMandare = []; colpiDaMandare = false; manopole = [:]; regolazioni = []
+        azioni = []; daMandare = [:]; metaDaMandare = []; colpiDaMandare = false; manopole = [:]; regolazioni = []; volumi = []; cancellata = nil
         adottaP = []; adottaS = []; adottaT = false; adottaC = false
         rileggi = true; pronto = false
         ciclo?.cancel()
@@ -120,6 +124,11 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
             _ = await filo.chiedi(.setParam, [UInt8(k >> 7), UInt8(k & 127), v]); adottaS.insert(k >> 7)
             return false                        // (fra una manopola e l'altra passa anche la lettura dello stato)
         }
+        if let t = volumi.first {
+            volumi.remove(t)
+            if t == 4 { _ = await filo.chiedi(.smtMix, stato.mixSmp.map { UInt8($0) }); adottaT = true } else { _ = await filo.chiedi(.level, [UInt8(t), UInt8(stato.livelli[t])]) }
+            return false
+        }
         if let t = metaDaMandare.first { metaDaMandare.remove(t); _ = await filo.chiedi(.setMeta, [UInt8(t)] + meta[t].dati); adottaP.insert(t); return true }
         if let (t, b) = daMandare.first {
             guard let k = b.min() else { daMandare[t] = nil; return true }
@@ -128,13 +137,13 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
             _ = await filo.chiedi(.setSteps, [UInt8(t)] + Proto.n14(k * 32) + Proto.pack(p)); adottaP.insert(t)
             return true
         }
-        if colpiDaMandare { colpiDaMandare = false; _ = await filo.chiedi(.smtSet, [0] + colpi.map { UInt8($0 + 1) }); adottaT = true; return true }
+        if colpiDaMandare { colpiDaMandare = false; let c = colpi; _ = await filo.chiedi(.smtSet, [0] + c.slot.map { UInt8($0 + 1) }); if stato.nuovo { _ = await filo.chiedi(.smtPit, [0] + c.toni.map { UInt8($0 + 64) }) }; adottaT = true; return true }
         if let i = regolazioni.first { regolazioni.remove(i); _ = await filo.chiedi(.smpSet, [UInt8(i)] + campioni[i].regolazioni); adottaC = true; return true }
         if let c = inAttesa, stato.libero, invio == nil { inAttesa = nil; await carica(c.slot, c.dati, c.nome); return true }
         return false
     }
 
-    private var tranquillo: Bool { azioni.isEmpty && daMandare.isEmpty && metaDaMandare.isEmpty && !colpiDaMandare && manopole.isEmpty && regolazioni.isEmpty }
+    private var tranquillo: Bool { azioni.isEmpty && daMandare.isEmpty && metaDaMandare.isEmpty && !colpiDaMandare && manopole.isEmpty && regolazioni.isEmpty && volumi.isEmpty }
 
     private func leggi() async {
         let t0 = Date()
@@ -145,6 +154,8 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
             base = (mezzo, Double(s.passo) + s.fraz)
             battutaCorrente(s.passo / 16)
         }
+        if s.nuovo && s.tasti == 4 && s.slot != slot && t0 > sceltoQui + 0.2 { slot = s.slot }     // scelto sull'FM-1
+        if s.tasti != stato.tasti && s.tasti < 3 && vista == .note { traccia = s.tasti }
         if s != stato { stato = s }
         for t in adottaP { letti.hPassi[t] = s.hPassi[t] }
         for t in adottaS { letti.hSuono[t] = s.hSuono[t] }
@@ -162,7 +173,7 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
         }
         if tutto || s.hTraccia != letti.hTraccia {
             guard let r = await filo.chiedi(.smtGet) else { return }
-            let v = Proto.unpack(r[...]); if v.count >= 76 && !colpiDaMandare { colpi = v[12..<76].map { $0 >= 1 && $0 <= 8 ? Int($0) - 1 : -1 } }
+            if let c = Colpi(Proto.unpack(r[...])), !colpiDaMandare { colpi = c }
             letti.hTraccia = s.hTraccia
         }
         if rileggi || s.hCampioni != letti.hCampioni { guard await leggiCampioni() else { return }; letti.hCampioni = s.hCampioni }
@@ -211,7 +222,7 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
     }
     private func battutaCorrente(_ b: Int) { if stato.suona && b != battuta && vista != .note { battuta = b } }
 
-    func suona() { let v = !stato.suona; stato.suona = v; if !v { stato.passo = -1 }; fai { [filo] in _ = await filo.chiedi(.play, [v ? 1 : 0]) } }
+    func suona() { let v = !stato.suona; stato.suona = v; if !v { stato.passo = -1; stato.linea = -1 }; fai { [filo] in _ = await filo.chiedi(.play, [v ? 1 : 0]) } }
     func tempo(_ d: Int) {
         guard !stato.esterno else { messaggio = "IL TEMPO ARRIVA DAL CLOCK ESTERNO"; return }
         let v = min(240, max(40, stato.tempo + d)); stato.tempo = v
@@ -237,7 +248,7 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
         return true
     }
     private func scriviModifiche() async -> Bool {      // (prima di salvare: quello che è ancora qui)
-        guard !(daMandare.isEmpty && metaDaMandare.isEmpty && !colpiDaMandare && manopole.isEmpty) else { return false }
+        guard !(daMandare.isEmpty && metaDaMandare.isEmpty && !colpiDaMandare && manopole.isEmpty && volumi.isEmpty) else { return false }
         let a = azioni; azioni = []; _ = await scrivi(); azioni = a + azioni
         return presenza == .pronto
     }
@@ -245,7 +256,76 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
         stato.muti ^= 1 << t; let v: UInt8 = stato.muti >> t & 1 == 1 ? 1 : 0
         fai { [filo] in _ = await filo.chiedi(.mute, [UInt8(t), v]) }
     }
-    func tastiFM1() { let t = (stato.tasti + 1) % 5; stato.tasti = t; fai { [filo] in _ = await filo.chiedi(.keys, [UInt8(t)]) } }
+
+    // MARK: chi suona cosa
+
+    /// I tasti dell'FM-1 suonano questo strumento, e il suo schermo ne mostra le impostazioni.
+    func tasti(_ t: Int) {
+        stato.tasti = t; if stato.linea >= 0 && stato.linea != t { stato.linea = -1 }
+        let d = t == 4 ? [4, UInt8(slot)] : [UInt8(t)]
+        fai { [filo] in _ = await filo.chiedi(.keys, d) }
+    }
+    func tastiFM1() { tasti((stato.tasti + 1) % 5); if vista == .note && stato.tasti < 3 { traccia = stato.tasti } }
+    /// Aprire la pagina di uno strumento lo mette sotto i tasti. SEQ, PAD e MIXER lasciano quello che c'è.
+    func apri(_ v: Vista) {
+        guard v != vista else { return }
+        vista = v
+        switch v {
+        case .note: if stato.tasti < 3 { traccia = stato.tasti } else { tasti(traccia) }
+        case .drum: tasti(3)
+        case .smp: tasti(4)
+        case .pad: if sorgente == stato.tasti { sorgente = stato.tasti == 2 ? 1 : 2 }
+        case .seq, .mixer: break
+        }
+    }
+    func strumento(_ t: Int) { traccia = t; tasti(t) }
+    /// Nel sequencer: il nome sceglie la linea (e la suona l'FM-1); toccato ancora apre la sua pagina.
+    func linea(_ t: Int) { if stato.tasti == t { apri(t < 3 ? .note : t == 3 ? .drum : .smp) } else { tasti(t) } }
+    func campione(_ i: Int) { slot = i; sceltoQui = Date(); if vista == .smp || stato.tasti == 4 { tasti(4) } }
+
+    /// Registra dal vivo su una linea quello che si suona sui tasti dell'FM-1 (e sui pad). Da fermo: quattro colpi, poi l'uno.
+    func registraLinea(_ t: Int) {
+        guard presenza == .pronto else { messaggio = "COLLEGA L'FM-1 PER REGISTRARE"; return }
+        guard stato.nuovo else { messaggio = "AGGIORNA IL FIRMWARE DELL'FM-1"; return }
+        if stato.linea == t { stato.linea = -1; stato.attesa = false; fai { [filo] in _ = await filo.chiedi(.rec, [UInt8(t), 0]) }; return }
+        if t == 4 {
+            guard let p = campioni[slot].pieno ? slot : campioni.firstIndex(where: \.pieno) else { apri(.smp); messaggio = "PRIMA REGISTRA UN SUONO"; return }
+            campione(p)
+        } else { distendi(t) }
+        cancellata = nil
+        if vista == .note && t < 3 { traccia = t }
+        let fermo = !stato.suona
+        stato.tasti = t; stato.linea = t; stato.attesa = fermo; stato.suona = true
+        messaggio = fermo ? "QUATTRO COLPI, POI SUONA I TASTI DELL'FM-1" : "SUONA I TASTI DELL'FM-1"
+        fai { [weak self] in
+            guard let self else { return }
+            while await scriviModifiche() {}                // (prima la linea distesa, poi REC)
+            _ = await filo.chiedi(.rec, [UInt8(t), 1])
+        }
+    }
+    func vuota(_ t: Int) -> Bool { t == 4 ? colpi.vuoti : !(0..<64).contains { passo(t, $0).acceso } }
+    func cancella(_ t: Int) {
+        guard !vuota(t) else { return }
+        if t < 4 { distendi(t) }
+        copia = (t < 4 ? passi[t] : [], colpi); cancellata = t; stato.modificato = true
+        if t == 4 { colpi = Colpi(); colpiDaMandare = presenza == .pronto } else { passi[t] = .init(repeating: Passo(), count: 64); daMandare[t] = [0, 1] }
+        if stato.nuovo { fai { [filo] in _ = await filo.chiedi(.clear, [UInt8(t)]) } }     // (anche le manopole registrate)
+    }
+    func ripristina() {
+        guard let t = cancellata, let c = copia else { return }
+        cancellata = nil
+        if t == 4 { colpi = c.colpi; colpiDaMandare = presenza == .pronto } else { passi[t] = c.passi; daMandare[t] = [0, 1] }
+    }
+    func dimenticaCopia() { cancellata = nil; copia = nil }
+
+    // MARK: mixer
+
+    func volume(_ t: Int) -> Int { t == 4 ? stato.mixSmp[0] : stato.livelli[t] }
+    func volume(_ t: Int, _ v: Int) {
+        let v = min(127, max(0, v)); guard v != volume(t) else { return }
+        if t == 4 { stato.mixSmp[0] = v; stato.modificato = true } else { stato.livelli[t] = v }
+        if presenza == .pronto { volumi.insert(t) }
+    }
 
     // MARK: note
 
@@ -352,8 +432,8 @@ enum Vista: String, CaseIterable { case seq = "SEQ", note = "NOTE", drum = "DRUM
     // MARK: campionatore
 
     var memoria: Double { Double(Campione.settori - campioni.reduce(0) { $0 + $1.settoriUsati }) * 4096 / Campione.sr }
-    func colpo(_ i: Int) { colpi[i] = colpi[i] >= 0 ? -1 : slot; colpiDaMandare = presenza == .pronto; stato.modificato = true }
-    func suonaCampione(_ i: Int, semi: Int = 0) { slot = i; if campioni[i].pieno { filo.manda(.smpPlay, [UInt8(i), UInt8(64 + semi), 112]) } }
+    func colpo(_ i: Int) { colpi.slot[i] = colpi.slot[i] >= 0 ? -1 : slot; colpi.toni[i] = 0; colpiDaMandare = presenza == .pronto; stato.modificato = true }
+    func suonaCampione(_ i: Int, semi: Int = 0) { slot = i; sceltoQui = Date(); if campioni[i].pieno { filo.manda(.smpPlay, [UInt8(i), UInt8(64 + semi), 112]) } }
     func regolaCampione(_ f: (inout Campione) -> Void) { guard campioni[slot].pieno else { return }; f(&campioni[slot]); if presenza == .pronto { regolazioni.insert(slot) } }
     func svuota() {
         let i = slot

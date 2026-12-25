@@ -73,7 +73,7 @@ let r = h.gira()
 func di(_ c: Cmd) -> [[UInt8]] { r.filter { $0.0 == c }.map(\.1) }
 let st = di(.state).compactMap(Stato.init)
 prova(di(.hello).first?[0] == 1 && di(.hello).first?[3] == 10, "HELLO")
-prova(di(.state)[0].count == Stato.byte && st.count == 3, "STATE: \(Stato.byte) byte")
+prova(di(.state)[0].count == Stato.byte + 7 && st.count == 3, "STATE: \(Stato.byte) byte")
 prova(st[1].tempo == 133 && st[1].pattern == 4 && st[1].muti == 16 && st[1].modificato && !st[1].suona && st[1].passo == -1, "STATE dopo le modifiche")
 prova(st[2].suona && abs(Double(st[2].passo) + st[2].fraz - 133.0 / 15) < 0.4, "la posizione che corre (\(st[2].passo) e \(st[2].fraz))")
 prova(di(.getSteps).flatMap { Passo.lista(Proto.unpack($0[4...])) } == b.passi, "un ritmo intero, tornato uguale")

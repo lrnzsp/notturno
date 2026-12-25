@@ -346,6 +346,7 @@ static void ck_tick(uint32_t q, uint32_t beat, uint32_t run)   /* per block; bea
  * (the kit). at: where this block is in the beat, beat: the beat's number since the start */
 static uint32_t smt_b0, smt_last = 0xFFFFFFFFu;  /* the beat its bar 1 began on; the step last played */
 static volatile uint32_t ui_smt_pos, ui_smt_frac;
+static volatile uint32_t ctl_smt_skip;          /* step + 1 that a key just recorded ahead of time: it has sounded already */
 static void smt_tick(uint32_t at, uint32_t beat, uint32_t q)
 {
     uint32_t h = q / 2u, e = at >= h, r = at - (e ? h : 0u), sw = h * (uint32_t)clampi(pat.trk[3].swing, 50, 75) / 100u, o = r >= sw;
@@ -354,7 +355,8 @@ static void smt_tick(uint32_t at, uint32_t beat, uint32_t q)
     ui_smt_pos = s;
     if (s == smt_last) return;
     smt_last = s;
-    if (smt.st[s % SMP_STEPS] && !smt.mute) smp_hit(smt.st[s % SMP_STEPS] - 1u, 112, 0);
+    if (ctl_smt_skip) { uint32_t k = ctl_smt_skip - 1u; ctl_smt_skip = 0; if (k == s) return; }
+    if (smt.st[s % SMP_STEPS] && !smt.mute) smp_hit(smt.st[s % SMP_STEPS] - 1u, 112, smt.pit[s % SMP_STEPS]);
 }
 
 static void seq_tick(void)

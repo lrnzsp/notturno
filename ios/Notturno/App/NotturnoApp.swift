@@ -29,7 +29,8 @@ struct Schermo: View {
                     case .note: VistaNote(m: m)
                     case .drum: VistaDrum(m: m)
                     case .smp: VistaSampler(m: m)
-                    case .suona: VistaSuona(m: m)
+                    case .pad: VistaPad(m: m)
+                    case .mixer: VistaMixer(m: m)
                     }
                 }.frame(maxHeight: .infinity)
             }
@@ -81,8 +82,8 @@ struct Testata: View {
             Freccia(segno: "+", nome: "Accelera") { m.tempo(1) }
             Spacer(minLength: 0)
             ForEach(Vista.allCases, id: \.self) { v in
-                Button { m.vista = v } label: {
-                    Text(v.rawValue).tracking(1.5).foregroundStyle(m.vista == v ? Color.bianco : .grigio).padding(.horizontal, 11).frame(height: 44)
+                Button { m.apri(v) } label: {
+                    Text(v.rawValue).tracking(1.5).foregroundStyle(m.vista == v ? Color.bianco : .grigio).padding(.horizontal, 10).frame(height: 44)
                         .overlay(alignment: .bottom) { if m.vista == v { Rectangle().fill(Color.bianco).frame(height: 2) } }
                 }.buttonStyle(Piatto()).accessibilityAddTraits(m.vista == v ? .isSelected : [])
             }
@@ -97,6 +98,15 @@ struct Testata: View {
         .overlay(alignment: .bottom) {
             if !m.messaggio.isEmpty {
                 Text(m.messaggio).font(.jura(13)).tracking(1).foregroundStyle(Color.fondo).padding(.horizontal, 14).frame(height: 30).background(Color.ye, ignoresSafeAreaEdges: []).offset(y: 34).allowsHitTesting(false)
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let t = m.cancellata, m.messaggio.isEmpty {
+                Button(action: m.ripristina) {
+                    (Text("\(Modello.nomi[t]) SVUOTATO   ").foregroundStyle(Color.lilla) + Text("ANNULLA").foregroundStyle(Color.ye)).font(.jura(14)).tracking(1)
+                        .padding(.horizontal, 18).frame(height: 36).background(Color(0x1B1726), ignoresSafeAreaEdges: []).border(Color.ye, width: 1.5)
+                }.buttonStyle(Piatto()).offset(y: 40)
+                    .task(id: t) { try? await Task.sleep(for: .seconds(7)); if !Task.isCancelled { m.dimenticaCopia() } }
             }
         }.zIndex(2)
     }

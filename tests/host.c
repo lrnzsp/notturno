@@ -374,7 +374,7 @@ static void perf_report(void)
 }
 
 /* OBV_LIVE=1: in real time, driven through stdin a line at a time (ios/Prove/Modello.swift): "sx HEX", "btn N", "enc ID N",
- * "end"; what the script would say, now. SysEx frames wait for their turn as on the wire */
+ * "keys MASK", "end"; what the script would say, now. SysEx frames wait for their turn as on the wire */
 static void host_live(void)
 {
 #if (defined(__linux__) || defined(__APPLE__)) && !defined(OBV_WASM)
@@ -401,6 +401,7 @@ static void host_live(void)
             if (!strncmp(buf, "sx ", 3) && qw - qr < 256u) sxq[qw++ % 256u] = strdup(buf + 3);
             else if (sscanf(buf, "btn %d", &a) == 1) { host_edges |= 1u << a; host_rel_next |= 1u << a; }
             else if (sscanf(buf, "enc %d %d", &a, &b) == 2) host_enc[a % HOST_NENC] += b;
+            else if (sscanf(buf, "keys %i", &a) == 1) fm1_in.notes = (uint32_t)a;
             else if (!strcmp(buf, "end")) end_ms = fm1_ms;
             n -= (uint32_t)(nl + 1 - buf);
             memmove(buf, nl + 1, n + 1u);

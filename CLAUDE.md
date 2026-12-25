@@ -10,6 +10,12 @@ GPL-3.0. Identity `FM-1_95N`. Name by the user ("OberVave": Ober... + M-VAVE).
 - `obv_sampler.h`: 8 slots, 22050 Hz mu-law, 2 s each, ~7 s in 0xB9000..0xDFFFF (FM-1 only), read over XIP; its own track
   (`smt`, 64 sixteenths, swung as track D), kept in the last 256 bytes of a pattern slot. Flash writes only when stopped and quiet.
 - `obv_remote.h`: the app's SysEx (F0 7D 'N' 'T' 0x10..), a request / a reply, STATE with hashes. New commands at the end.
+- 2026-12-25, from the user's first use: **the INSTRUMENT page** (`obv_instr.h`, `PG_INSTR`): every setting of what the keys play
+  (synth 18 rows, SELECT = the row, KNOB 1-4; the kit's twelve squares; the sample's wave), up when the keys get another
+  instrument (`trk_pick`: the app's KEYS, ALGORITHM, after D the sampler) and with the first key on the road; HOME = the road.
+  **A line recorded / cleared from the app**: RM_REC (a bar of clicks from a standstill), RM_CLEAR; the sampler's line too
+  (`smp_rec`, its pitches `smt.pit`, "SMT2"; REC on the panel while the keys are on the sampler). STATE is 53 bytes (rec line,
+  count, sample, the sampler's mix), its meters a square law, 127 = 0 dBFS.
 - The chip, 2026-12-22 (found only on the device, `tools/prova_app.py` = the check there): `st_paint` must never be inlined
   (it painted over app_main's frame: a hang after the splash, build.py checks); `fl_plain_window_init` at boot, or XIP reads
   of the data area come back "decrypted"; the platform holds ONE SysEx at a time, so the app's notes go through
@@ -18,7 +24,7 @@ GPL-3.0. Identity `FM-1_95N`. Name by the user ("OberVave": Ober... + M-VAVE).
   8 voices 4.0 -> 3.2-3.5 ms (SYNC BRASS 4.0), the pattern with an 8-note chord 5.0 -> 3.6 of 5.8 ms.
 - `ios/`: the app (SwiftUI, CoreMIDI). `Core/` is Foundation only. `ios/prove.sh` runs Core and Modello.swift against the
   firmware's host build, live (`OBV_LIVE=1`); `tests/remote_test.py [--fuzz N]` the protocol, the sound, the kits.
-  Screens: `ios/costruisci-app.sh` on the Mac (simulator, `-vista SEQ|NOTE|DRUM|SMP|SUONA`).
+  Screens: `ios/costruisci-app.sh` on the Mac (simulator, `-vista SEQ|NOTE|DRUM|SMP|PAD|MIXER`).
 
 ## Hard rules
 

@@ -15,7 +15,7 @@ os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 OUT = "build/host"
 os.makedirs(OUT, exist_ok=True)
 E = {n: 0x10 + i for i, n in enumerate("HELLO STATE GET_STEPS SET_STEPS GET_META SET_META GET_PATCH SET_PARAM LOAD_PROG PROG_NAME PLAY TEMPO PATTERN MUTE "
-                                       "LEVEL KEYS NOTE SAVE SMP_DIR SMP_SET SMP_BEGIN SMP_DATA SMP_END SMP_DEL SMP_PLAY SMT_GET SMT_SET SMT_MIX SMP_PEAKS".split())}
+                                       "LEVEL KEYS NOTE SAVE SMP_DIR SMP_SET SMP_BEGIN SMP_DATA SMP_END SMP_DEL SMP_PLAY SMT_GET SMT_SET SMT_MIX SMP_PEAKS REC CLEAR SMT_PIT".split())}
 fails = 0
 
 
@@ -217,6 +217,40 @@ def main():
     check(near[0] > .35, "no two alike (nearest: %d and %d, %.2f)" % (near[1], near[2], near[0]))
     loud = [20 * math.log10(rms(q[2])) for q in specs]
     check(max(loud) - min(loud) < 9, "their loudness: within %.1f dB (%s)" % (max(loud) - min(loud), " ".join("%.0f" % q for q in loud)))
+
+    print("== a line recorded, cleared; the sampler played on the keys")
+    s = Script()
+    s.sx("PATTERN", [4], 100)
+    s.upload(0, sine, b"SINE")
+    s.t += 300
+    s.sx("TEMPO", [120, 0]); s.sx("SET_META", [1, 64, 0, 3, 50, 64])
+    t0 = s.t; s.sx("REC", [1, 1]); s.sx("STATE")            # a bar of clicks (2 s), then the 1
+    s.t = t0 + 2500; s.raw("keys 0x80", 120); s.raw("keys 0", 0)     # the 5th sixteenth, C4
+    s.t = t0 + 3000; s.sx("NOTE", [1, 64, 100], 120); s.sx("NOTE", [1, 64, 0], 0)   # the 9th, a pad of the app
+    s.sx("STATE"); s.sx("REC", [1, 0]); s.sx("STATE"); s.sx("GET_STEPS", [1, 0, 0, 32])
+    s.sx("PLAY", [0], 400)
+    t1 = s.t; s.sx("REC", [4, 1]); s.sx("STATE")
+    s.t = t1 + 1940; s.raw("keys 0x80", 60); s.raw("keys 0", 0)      # just before the 1: the 1's
+    s.t = t1 + 2480; s.raw("keys 0x200", 60); s.raw("keys 0", 0)     # early: the 5th, D4, heard once
+    s.t = t1 + 3010; s.sx("SMP_PLAY", [0, 59, 100])                  # the 9th, a fifth... five semitones down
+    s.sx("STATE"); s.sx("SMT_GET"); s.sx("PLAY", [0]); s.sx("STATE"); s.sx("SAVE", b"", 1500)
+    s.sx("PATTERN", [5], 300); s.sx("PATTERN", [4], 300); s.sx("SMT_GET")
+    s.sx("SMT_SET", [0, 1, 0, 0, 0, 0]); s.sx("SMT_GET"); s.sx("SMT_PIT", [0, 71, 70]); s.sx("SMT_GET")
+    s.sx("CLEAR", [1]); s.sx("CLEAR", [4]); s.sx("GET_STEPS", [1, 0, 0, 32]); s.sx("SMT_GET")
+    s.sx("KEYS", [2]); s.sx("STATE"); s.sx("REC", [6, 1]); s.sx("CLEAR", [9])
+    s.run(exe, "remote5")
+    st, R = s.get("STATE"), 46
+    check(st[0][R] == 2 | 8 and 1 <= st[0][R + 1] <= 4 and st[1][R] == 2 and st[2][R] == 0, "REC on track B: counting in, recording, off")
+    g = unpack(s.get("GET_STEPS")[0][4:])
+    check({i: g[i * 9] for i in range(32) if g[i * 9]} == {4: 60, 8: 64}, "a key and a pad land where they were played")
+    check(st[3][R] == 5 | 8 and st[4][R] == 5 and st[5][R] == 0, "REC on the sampler; STOP ends it")
+    q = [unpack(d) for d in s.get("SMT_GET")]
+    on = lambda d: {i: (d[12 + i], d[76 + i] - 256 * (d[76 + i] > 127)) for i in range(64) if d[12 + i]}
+    check(on(q[0]) == {0: (1, 0), 4: (1, 2), 8: (1, -5)}, "the sampler's line with its pitches, the early 1 kept")
+    check(on(q[1]) == on(q[0]), "saved and read back with the pattern")
+    check(on(q[2]) == {0: (1, 0), 8: (1, -5)} and on(q[3]) == {0: (1, 7), 8: (1, -5)}, "a step rubbed out, a pitch set")
+    check(not any(unpack(s.get("GET_STEPS")[1][4:])[i * 9] for i in range(32)) and not on(q[4]), "CLEAR empties the line")
+    check(st[6][7] == 2 and s.rep[-1][2] == b"\x01" and s.rep[-2][2] == b"\x01", "KEYS; out of bounds refused")
 
 
 def fuzz(n):
